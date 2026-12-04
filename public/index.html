@@ -97,13 +97,13 @@
 [data-accent=orange]{--p:#f97316;--pd:#ea580c;--pl:#fb923c;--p-rgb:249,115,22;--p2:var(--pl);--p2-rgb:var(--p-rgb)}
 body{--s:var(--pl);--ac:var(--p);--in:var(--p);--p2:#2b6bff;--p2-rgb:43,107,255}
 /* V12: the logo follows the chosen accent — pink keeps the pink+blue mix, every other colour has its own tinted logo (content: swaps the pixels only, src stays /logo.png) */
-[data-accent=blue] img[src*="/logo.png"]{content:url(/logo-blue.png)}
-[data-accent=green] img[src*="/logo.png"]{content:url(/logo-green.png)}
-[data-accent=red] img[src*="/logo.png"]{content:url(/logo-red.png)}
-[data-accent=purple] img[src*="/logo.png"]{content:url(/logo-purple.png)}
-[data-accent=orange] img[src*="/logo.png"]{content:url(/logo-orange.png)}
-[data-accent=gold] img[src*="/logo.png"]{content:url(/logo-gold.png)}
-[data-accent=aurora] img[src*="/logo.png"]{content:url(/logo-aurora.png)}
+[data-accent=blue] img[src*="/logo.png"]{content:url(/logo.png)}
+[data-accent=green] img[src*="/logo.png"]{content:url(/logo.png)}
+[data-accent=red] img[src*="/logo.png"]{content:url(/logo.png)}
+[data-accent=purple] img[src*="/logo.png"]{content:url(/logo.png)}
+[data-accent=orange] img[src*="/logo.png"]{content:url(/logo.png)}
+[data-accent=gold] img[src*="/logo.png"]{content:url(/logo.png)}
+[data-accent=aurora] img[src*="/logo.png"]{content:url(/logo.png)}
 /* The same trick for the border / glow variables: they are written with var(--p-rgb) in :root, so they
    were frozen to PINK there and never followed an accent change — that was the "pink lines left over". */
 body{--bd:rgba(var(--p-rgb),.16);--bdh:rgba(var(--p-rgb),.5);--sh:0 20px 50px rgba(var(--p-rgb),.16),0 0 80px rgba(var(--p-rgb),.06)}

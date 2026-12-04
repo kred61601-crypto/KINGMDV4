@@ -7,7 +7,7 @@
 (function () {
   'use strict';
   var SYM = { NGN: 'KSh ', USD: '$', GBP: '£', EUR: '€', GHS: 'GH₵', KES: 'KSh', ZAR: 'R', UGX: 'USh', RWF: 'RF', ZMW: 'K', TZS: 'TSh', XOF: 'CFA ', XAF: 'CFA ', EGP: 'E£', MWK: 'MK' };
-  var FLAG = { NGN: '🇳🇬', USD: '🇺🇸', GBP: '🇬🇧', EUR: '🇪🇺', GHS: '🇬🇭', KES: '🇰🇪', ZAR: '🇿🇦', UGX: '🇺🇬', RWF: '🇷🇼', ZMW: '🇿🇲', TZS: '🇹🇿', XOF: '🇨🇮', XAF: '🇨🇲', EGP: '🇪🇬', MWK: '🇲🇼' };
+  var FLAG = { NGN: '🇰🇪', USD: '🇺🇸', GBP: '🇬🇧', EUR: '🇪🇺', GHS: '🇬🇭', KES: '🇰🇪', ZAR: '🇿🇦', UGX: '🇺🇬', RWF: '🇷🇼', ZMW: '🇿🇲', TZS: '🇹🇿', XOF: '🇨🇮', XAF: '🇨🇲', EGP: '🇪🇬', MWK: '🇲🇼' };
   var PROV = {
     korapay: { name: 'Korapay', g: 'linear-gradient(135deg,#10b981 0%,#047857 60%,#064e3b 100%)', glow: '16,185,129', mark: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M17 4l-8 8 8 8"/></svg>' },
     flutterwave: { name: 'Flutterwave', g: 'linear-gradient(135deg,#fbbf24 0%,#f59e0b 45%,#c2410c 100%)', glow: '245,158,11', mark: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M3 15c3-6 6-6 9 0s6 6 9 0"/><path d="M3 9c3-6 6-6 9 0s6 6 9 0" opacity=".55"/></svg>' }
