@@ -6589,10 +6589,10 @@ const A = {
         fx: [{ kind: 'twinkle', glyphs: ['✦', '★', '✧', '☾'], n: [12, 24], sz: [11, 22], dur: [3.5, 7], color: '#fde68a', glow: 'rgba(251,191,36,.9)' }],
         hat: this._svg('<path d="M42 5A23 23 0 1 0 42 49 18 18 0 1 1 42 5Z" fill="#fbbf24"/><path d="M47 16L48.9 21 54 22.2 49.9 25.4 51.2 30.6 47 27.6 42.8 30.6 44.1 25.4 40 22.2 45.1 21Z" fill="#fde68a"/>'),
         edge: this._bunting(['#10b981', '#fbbf24', '#ffffff']) }),
-      independence: S('Jamhuri Day', '🇰🇪', 'Kenyan flag on the logo, Kenya-colour flags on the header; no falling confetti', '🇰🇪 Happy Jamhuri Day! God bless Kenya.', { hex: '#16a34a',
+      independence: S('Jamhuri Day', '🇰🇪', 'Kenyan flag on the logo and Kenyan black, red, white and green flags on the header; no falling confetti', '🇰🇪 Happy Jamhuri Day! God bless Kenya.', { hex: '#b5121b',
         fx: [],
         hat: this._svg('<rect x="9" y="4" width="3" height="46" rx="1.5" fill="#d1d5db"/><rect x="12" y="6" width="30" height="20" fill="#050505"/><rect x="12" y="11" width="30" height="2" fill="#fff"/><rect x="12" y="13" width="30" height="6" fill="#b5121b"/><rect x="12" y="19" width="30" height="2" fill="#fff"/><rect x="12" y="21" width="30" height="5" fill="#087a3e"/><path d="M27 8L31 16L27 24L23 16Z" fill="#fff" stroke="#050505" stroke-width=".8"/>'),
-        edge: this._bunting(['#16a34a', '#ffffff', '#16a34a']) })
+        edge: this._bunting(['#050505', '#ffffff', '#b5121b', '#ffffff', '#087a3e']) })
     };
   },
   _applySeason(id, opts) {
@@ -8577,7 +8577,7 @@ const A = {
       const guess = this._ppGuess();
       sel.value = (data.options || []).some(o => o.id === guess && o.live) ? guess : ((data.options || []).find(o => o.live) || { id: 'NG' }).id;
     }
-    const opt = (data.options || []).find(o => o.id === sel.value) || { symbol: 'KSh ', currency: 'NGN', month: 1, base: 1 };
+    const opt = (data.options || []).find(o => o.id === sel.value) || { symbol: 'KSh ', currency: 'KES', month: 1, base: 1 };
     this._coinOpt = opt; this._provPaint('tu', opt);
     const fmt = (naira) => `${opt.symbol}${this._coinPrice(naira, opt).toLocaleString('en-US')}`;
     // When a currency has a minimum (e.g. $1), two small packages can convert to the SAME price — keep only the best value (most coins) at each price and drop the rest, so there's never "$1 for 5 coins" next to "$1 for 10 coins".
@@ -8596,7 +8596,7 @@ const A = {
     if ((document.getElementById('customCoinAmt').value || '').trim()) this.selectCustomPkg();
   },
   // the same sum the server does, so the price shown is the price charged
-  _coinPrice(naira, opt) { if (opt.currency === 'NGN') return naira; const v = naira * opt.month / opt.base; return /^(USD|GBP|EUR)$/.test(opt.currency) ? Math.max(1, Math.ceil(v * 100) / 100) : Math.ceil(v); },   // 1 is the smallest £/$/€ Flutterwave takes
+  _coinPrice(naira, opt) { if (opt.currency === 'KES' || opt.currency === 'NGN') return naira; const v = naira * opt.month / opt.base; return /^(USD|GBP|EUR)$/.test(opt.currency) ? Math.max(1, Math.ceil(v * 100) / 100) : Math.ceil(v); },   // 1 is the smallest £/$/€ Flutterwave takes
 
   selectPkg(i) {
     document.querySelectorAll('.pkg-card').forEach(c => c.classList.remove('sel'));
@@ -8619,7 +8619,7 @@ const A = {
       return;
     }
     const nairaPrice = Math.ceil(amt * ratePerCoin);
-    const o = this._coinOpt || { symbol: 'KSh ', currency: 'NGN', month: 1, base: 1 };
+    const o = this._coinOpt || { symbol: 'KSh ', currency: 'KES', month: 1, base: 1 };
     priceEl.textContent = `≈ ${o.symbol}${this._coinPrice(nairaPrice, o).toLocaleString('en-US')}`;
     this._selectedPkg = { type: 'custom', coins: amt, nairaPrice };
     document.getElementById('topupPayBtn').disabled = false;
@@ -8627,7 +8627,7 @@ const A = {
 
   async payForCoins() {
     if (!this._selectedPkg) { this.toast('Choose a package or amount first', 'er'); return; }
-    const _o = this._coinOpt || { symbol: 'KSh ', currency: 'NGN', month: 1, base: 1 };
+    const _o = this._coinOpt || { symbol: 'KSh ', currency: 'KES', month: 1, base: 1 };
     const ask = await this._payAsk(this._coinOpt, this._prov.tu, _o.symbol + this._coinPrice(this._selectedPkg.nairaPrice, _o).toLocaleString('en-US')); if (!ask) return;   // Flutterwave: our list of ways to pay first
     try {
       const res = await fetch('/api/coins/topup/initiate', {
@@ -12233,7 +12233,7 @@ const A = {
     if (opt) this._provPaint('fl', opt);
     const n = this._fl.count || 0, ok = i.on && i.price && n >= i.min && n <= i.available && i.paymentLive;
     const naira = Math.ceil(n * (i.price || 0));
-    const inCur = !opt || opt.currency === 'NGN' ? naira : (['USD', 'GBP', 'EUR'].includes(opt.currency) ? Math.max(1, Math.ceil(naira * opt.month / opt.base * 100) / 100) : Math.ceil(naira * opt.month / opt.base));
+    const inCur = !opt || opt.currency === 'KES' || opt.currency === 'NGN' ? naira : (['USD', 'GBP', 'EUR'].includes(opt.currency) ? Math.max(1, Math.ceil(naira * opt.month / opt.base * 100) / 100) : Math.ceil(naira * opt.month / opt.base));
     const c = this._fl.channel, endAt = c && c.followers != null && n >= i.min && n <= i.available ? `<div style="font-size:.84rem;color:var(--t2);margin-bottom:.55rem;line-height:1.55">Your channel: <b style="color:var(--t0)">${Number(c.followers).toLocaleString()}</b> now → about <b style="color:#22c55e">${Number(c.followers + n).toLocaleString()}</b> after delivery<br><small>(we add up to 5 extra, so it may reach ${Number(c.followers + n + 5).toLocaleString()})</small></div>` : '';
     document.getElementById('flPrice').innerHTML = endAt + (i.price ? `<div style="font-size:.8rem;color:var(--t2)">${Number(n).toLocaleString()} followers × KSh ${i.price}</div><div style="font-size:1.6rem;font-weight:900;color:var(--t0)">${opt ? this._esc(opt.symbol) : 'KSh '}${Number(inCur).toLocaleString()}</div>` : '');
     const btn = document.getElementById('flPayBtn'); btn.disabled = !ok;
@@ -15099,7 +15099,7 @@ const A = {
     return out;
   },
   // money in several currencies: KSh 250 + $2
-  _moneyStr(m) { const S = { NGN: 'KSh ', USD: '$', GBP: '£', EUR: '€', GHS: 'GH₵', KES: 'KSh', ZAR: 'R', UGX: 'USh', RWF: 'RF', ZMW: 'K', TZS: 'TSh', XOF: 'CFA ', XAF: 'CFA ', EGP: 'E£' }; const parts = Object.entries(m || {}).filter(([, v]) => v).map(([c, v]) => (S[c] || c + ' ') + Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 })); return parts.length ? parts.join(' + ') : 'KSh 0'; },
+  _moneyStr(m) { const S = { NGN: '₦', USD: '$', GBP: '£', EUR: '€', GHS: 'GH₵', KES: 'KSh', ZAR: 'R', UGX: 'USh', RWF: 'RF', ZMW: 'K', TZS: 'TSh', XOF: 'CFA ', XAF: 'CFA ', EGP: 'E£' }; const parts = Object.entries(m || {}).filter(([, v]) => v).map(([c, v]) => (S[c] || c + ' ') + Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 })); return parts.length ? parts.join(' + ') : 'KSh 0'; },
   // Tapping the balance opens a window with BOTH balances: Korapay and Flutterwave (each asked from the provider only on that tap)
   async stKoraBal(el) {
     this._stOpen('Balances', '<div style="text-align:center;padding:1rem"><span class="eh-btn-spin"></span></div>');
