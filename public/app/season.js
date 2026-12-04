@@ -42,7 +42,7 @@
       hat: svg('<path d="M42 5A23 23 0 1 0 42 49 18 18 0 1 1 42 5Z" fill="#fbbf24"/><path d="M47 16L48.9 21 54 22.2 49.9 25.4 51.2 30.6 47 27.6 42.8 30.6 44.1 25.4 40 22.2 45.1 21Z" fill="#fde68a"/>'),
       edge: bunting(['#10b981', '#fbbf24', '#ffffff']) },
     independence: { name: 'Jamhuri Day', icon: '🇰🇪', title: 'Happy Jamhuri Day!', hi: '🇰🇪 Happy Jamhuri Day! God bless Kenya.', p: '#16a34a', p2: '#15803d', rgb: '22,163,74',
-      fx: [{ kind: 'fall', colors: ['#16a34a', '#ffffff', '#16a34a', '#4ade80'], n: [10, 20], dur: [8, 15] }],
+      fx: [],
       hat: svg('<rect x="9" y="4" width="3" height="46" rx="1.5" fill="#d1d5db"/><rect x="12" y="6" width="30" height="20" fill="#050505"/><rect x="12" y="12" width="30" height="2" fill="#fff"/><rect x="12" y="14" width="30" height="6" fill="#b5121b"/><rect x="12" y="20" width="30" height="2" fill="#fff"/><rect x="12" y="22" width="30" height="4" fill="#087a3e"/><path d="M27 8L31 16L27 24L23 16Z" fill="#fff" stroke="#050505" stroke-width=".8"/>'),
       edge: bunting(['#16a34a', '#ffffff', '#16a34a']) }
   };
