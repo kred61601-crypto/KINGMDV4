@@ -1719,6 +1719,29 @@ function adminOnly(req, res, next) {
   next();
 }
 
+
+// ===== ADMIN PREMIUM NUMBER LEDGER =====
+// Number-based Premium is stored separately from account Premium. This keeps
+// grants/revokes auditable and persistent without requiring an external DB.
+const PREMIUM_NUMBERS_FILE = path.join(DATA_DIR, 'premium_numbers.json');
+let premiumNumberData = loadJsonFile(PREMIUM_NUMBERS_FILE, { numbers: [], history: [], userLogs: {} });
+if (!premiumNumberData || typeof premiumNumberData !== 'object') premiumNumberData = { numbers: [], history: [], userLogs: {} };
+if (!Array.isArray(premiumNumberData.numbers)) premiumNumberData.numbers = [];
+if (!Array.isArray(premiumNumberData.history)) premiumNumberData.history = [];
+if (!premiumNumberData.userLogs || typeof premiumNumberData.userLogs !== 'object') premiumNumberData.userLogs = {};
+function savePremiumNumbers() { saveJsonFile(PREMIUM_NUMBERS_FILE, premiumNumberData); }
+function premiumNumberDigits(v) { return String(v || '').replace(/\D/g, '').slice(0, 20); }
+function premiumNumberLog(action, number, extra) {
+  const row = { id: crypto.randomUUID(), action, number, at: new Date().toISOString(), ...(extra || {}) };
+  premiumNumberData.history.unshift(row);
+  premiumNumberData.history = premiumNumberData.history.slice(0, 2000);
+  return row;
+}
+function premiumNumberOwner(number) {
+  const u = users.find(x => premiumNumberDigits(x.phone) === number || premiumNumberDigits(x.boundNumber) === number);
+  return u ? (u.username || u.name || '') : '';
+}
+
 // ===== ADMIN DATABASE STATUS API =====
 // This deployment stores the site's primary records in DATA_DIR JSON files.
 // These endpoints expose real local-store metrics and report optional MongoDB
@@ -1737,7 +1760,7 @@ function adminDbFileStats() {
 function adminDbConfiguredUri(store) {
   if (store === 'chat') return process.env.CHAT_MONGODB_URI || '';
   if (store === 'new') return process.env.SESSIONS_MONGODB_URI || '';
-  const m = /^new([2-8])$/.exec(store);
+  const m = /^new([2-9]|[1-9][0-9]{1,2})$/.exec(store);
   if (m) return process.env['SESSIONS_MONGODB_URI_' + m[1]] || '';
   return '';
 }
@@ -1751,7 +1774,7 @@ app.get('/api/admin/db/all', requireUser, adminOnly, (req, res) => {
     lastSaveAt: st.lastSaveAt, files: st.files, storage: 'DATA_DIR JSON files'
   }];
   let configuredSessions = 0;
-  for (let n = 1; n <= 8; n++) {
+  for (let n = 1; n <= 100; n++) {
     const key = n === 1 ? 'new' : 'new' + n;
     if (!adminDbConfiguredUri(key)) continue;
     configuredSessions++;
@@ -1763,7 +1786,7 @@ app.get('/api/admin/db/all', requireUser, adminOnly, (req, res) => {
     chosen: null, allFull: false, usingMain: true, addHint: 'SESSIONS_MONGODB_URI',
     configuredSessions, storageMode: 'local-json' });
 });
-app.get('/api/admin/db/overview', requireUser, adminOnly, (req, res) => {
+app.get('/api/admin/db/overview', requireUser, adminOnly, async (req, res) => {
   const store = String(req.query.store || 'old').toLowerCase();
   if (store === 'old') {
     const st = adminDbFileStats();
@@ -1774,11 +1797,35 @@ app.get('/api/admin/db/overview', requireUser, adminOnly, (req, res) => {
       bots: { count: Array.isArray(botRecords) ? botRecords.length : 0, lastSaveAt: st.lastSaveAt },
       databases: [], storage: 'local-json', files: st.files });
   }
-  if (!/^new([2-8])?$/.test(store)) return res.status(400).json({ success: false, error: 'Unknown database store.' });
+  if (!/^new(?:[2-9]|[1-9][0-9]{1,2})?$/.test(store)) return res.status(400).json({ success: false, error: 'Unknown database store.' });
   const uri = adminDbConfiguredUri(store);
-  if (!uri) return res.json({ success: true, configured: false, connected: false, name: store });
-  return res.json({ success: true, configured: true, connected: false, name: store,
-    error: 'MongoDB URI is configured, but this project ZIP does not include a MongoDB driver. No connection was attempted.' });
+  if (!uri) return res.json({ success: true, configured: false, connected: false, name: store,
+    error: 'This sessions database has no connection string configured.' });
+  try {
+    const { MongoClient } = require('mongodb');
+    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000, connectTimeoutMS: 8000 });
+    await client.connect();
+    const db = client.db();
+    const stats = await db.stats();
+    const names = await db.listCollections({}, { nameOnly: true }).toArray();
+    const collections = [];
+    for (const item of names) {
+      try {
+        const st = await db.collection(item.name).stats();
+        collections.push({ name: item.name, db: db.databaseName, count: st.count || 0, sizeBytes: st.size || 0 });
+      } catch (_) { collections.push({ name: item.name, db: db.databaseName, count: 0, sizeBytes: 0 }); }
+    }
+    await client.close();
+    const usedBytes = Number(stats.storageSize || stats.dataSize || 0);
+    return res.json({ success: true, configured: true, connected: true, name: db.databaseName || store,
+      pingMs: null, disk: { usedBytes, dataBytes: Number(stats.dataSize || 0), capBytes: 512 * 1048576,
+        percent: Math.min(100, Math.round(usedBytes / (512 * 1048576) * 100)) },
+      bots: { count: collections.filter(x => /bot.?sessions/i.test(x.name)).reduce((n,x) => n + x.count, 0) },
+      databases: [], collections, storage: 'MongoDB' });
+  } catch (e) {
+    return res.json({ success: true, configured: true, connected: false, name: store,
+      error: 'Could not connect to this sessions database: ' + String(e.message || e).slice(0, 240) });
+  }
 });
 app.get('/api/admin/db/chat', requireUser, adminOnly, (req, res) => {
   const uri = adminDbConfiguredUri('chat');
@@ -1796,6 +1843,58 @@ app.get('/api/admin/db/backup-audit', requireUser, adminOnly, (req, res) => {
 });
 app.post('/api/admin/db/backup-audit', requireUser, adminOnly, (req, res) => {
   res.json({ success: true, job: { state: 'unsupported', notice: 'Backup audit cannot run until the bot engines expose a verified backup-audit API. No bot was stopped, moved, or deleted.' } });
+});
+
+
+// Read-only database detail APIs used by the admin Database page.
+app.get('/api/admin/db-collections', requireUser, adminOnly, async (req, res) => {
+  const store = String(req.query.store || 'old').toLowerCase();
+  if (store === 'old') {
+    const rows = [];
+    try {
+      for (const entry of fs.readdirSync(DATA_DIR, { withFileTypes: true })) {
+        if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+        const full = path.join(DATA_DIR, entry.name);
+        let count = 0;
+        try { const v = JSON.parse(fs.readFileSync(full, 'utf8')); count = Array.isArray(v) ? v.length : (v && typeof v === 'object' ? Object.keys(v).length : 1); } catch (_) {}
+        rows.push({ name: entry.name, db: 'DATA_DIR', count, sizeBytes: fs.statSync(full).size });
+      }
+    } catch (_) {}
+    return res.json({ success: true, collections: rows });
+  }
+  if (!/^new(?:[2-9]|[1-9][0-9]{1,2})?$/.test(store)) return res.status(400).json({ success: false, error: 'Unknown database store.' });
+  const uri = adminDbConfiguredUri(store);
+  if (!uri) return res.json({ success: true, collections: [], configured: false });
+  try {
+    const { MongoClient } = require('mongodb'); const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000 });
+    await client.connect(); const db = client.db(); const names = await db.listCollections({}, { nameOnly: true }).toArray();
+    const collections = [];
+    for (const item of names) {
+      const c = db.collection(item.name);
+      const count = await c.countDocuments({});
+      let sizeBytes = 0; try { sizeBytes = (await c.stats()).size || 0; } catch (_) {}
+      collections.push({ name: item.name, db: db.databaseName, count, sizeBytes });
+    }
+    await client.close(); return res.json({ success: true, configured: true, collections });
+  } catch (e) { return res.status(502).json({ success: false, error: 'Could not read database collections: ' + String(e.message || e).slice(0, 220) }); }
+});
+app.get('/api/admin/db/sessions-breakdown', requireUser, adminOnly, async (req, res) => {
+  const store = String(req.query.store || '').toLowerCase();
+  if (!/^new(?:[2-9]|[1-9][0-9]{1,2})?$/.test(store)) return res.status(400).json({ success: false, error: 'Unknown database store.' });
+  const uri = adminDbConfiguredUri(store);
+  if (!uri) return res.json({ success: true, stores: [{ reachable: false }], totalDocs: 0, totalBytes: 0, perServer: [] });
+  try {
+    const { MongoClient } = require('mongodb'); const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000 });
+    await client.connect(); const db = client.db(); const names = await db.listCollections({}, { nameOnly: true }).toArray();
+    const candidates = names.filter(x => /bot.?sessions/i.test(x.name));
+    let totalDocs = 0, totalBytes = 0;
+    for (const x of candidates) {
+      const c = db.collection(x.name); totalDocs += await c.countDocuments({});
+      try { totalBytes += (await c.stats()).size || 0; } catch (_) {}
+    }
+    await client.close();
+    return res.json({ success: true, stores: [{ reachable: true }], totalDocs, totalBytes, bytes: totalBytes, docs: totalDocs, perServer: [], kinds: [] });
+  } catch (e) { return res.status(502).json({ success: false, error: 'Could not inspect sessions database: ' + String(e.message || e).slice(0, 220) }); }
 });
 
 // ===== MULTI-SERVER REGISTRY =====
@@ -3174,6 +3273,115 @@ app.get('/api/ann/reposts/:username', (req, res) => {
   const u = findUsername(req.params.username); if (!u) return res.status(404).json({success:false,error:'User not found.'});
   const posts = v12Data.posts.filter(p=>(p.reposts||[]).includes(u.id)&&!p.deletedAt).map(p=>annUiView(p,u));
   res.json({success:true,posts});
+});
+
+
+// ===== ADMIN PREMIUM NUMBER APIs (used by the admin dashboard) =====
+app.get('/api/admin/premium', requireUser, adminOnly, (req, res) => {
+  const now = Date.now();
+  const numbers = premiumNumberData.numbers.map(x => {
+    const until = Date.parse(x.until || '') || 0;
+    const keepUntil = Date.parse(x.keepUntil || '') || 0;
+    return { ...x, owner: x.owner || premiumNumberOwner(x.number),
+      kind: until > now ? 'active' : (keepUntil > now ? 'recent' : 'history') };
+  });
+  const history = premiumNumberData.history.map(x => ({ ...x, kind: 'history' }));
+  res.json({ success: true, numbers, history, counts: {
+    active: numbers.filter(x => x.kind === 'active').length,
+    recent: numbers.filter(x => x.kind === 'recent').length,
+    history: history.length
+  }});
+});
+app.post('/api/admin/premium/grant', requireUser, adminOnly, (req, res) => {
+  const number = premiumNumberDigits(req.body && req.body.number);
+  const amount = Math.max(1, Math.min(24, Number(req.body && req.body.amount) || 1));
+  const unit = String(req.body && req.body.unit || 'month').toLowerCase();
+  if (number.length < 8) return res.status(400).json({ success: false, error: 'Enter the full WhatsApp number with country code.' });
+  if (!['month', 'week'].includes(unit)) return res.status(400).json({ success: false, error: 'Choose months or weeks.' });
+  let row = premiumNumberData.numbers.find(x => x.number === number);
+  const oldUntil = row && Date.parse(row.until || '') > Date.now() ? Date.parse(row.until) : Date.now();
+  const until = new Date(oldUntil + amount * (unit === 'week' ? 7 : 30) * 86400000).toISOString();
+  if (!row) { row = { number, createdAt: new Date().toISOString() }; premiumNumberData.numbers.push(row); }
+  Object.assign(row, { until, keepUntil: null, revoked: false, grantedBy: req.account.username || 'admin', owner: premiumNumberOwner(number) });
+  const linked = users.find(u => premiumNumberDigits(u.phone) === number || premiumNumberDigits(u.boundNumber) === number);
+  if (linked && !isAdminAccount(linked)) {
+    linked.isPremium = true; linked.proPlan = true; linked.premiumUntil = until; linked.proPlanUntil = until;
+    linked.boundNumber = number; saveUsers();
+  }
+  premiumNumberLog('grant', number, { amount, unit, until, by: req.account.username || '' });
+  savePremiumNumbers();
+  res.json({ success: true, number, until });
+});
+app.post('/api/admin/premium/revoke', requireUser, adminOnly, (req, res) => {
+  const number = premiumNumberDigits(req.body && req.body.number);
+  const row = premiumNumberData.numbers.find(x => x.number === number);
+  if (!row) return res.status(404).json({ success: false, error: 'Premium number not found.' });
+  row.revoked = true; row.keepUntil = new Date(Date.now() + 7 * 86400000).toISOString();
+  row.until = new Date(0).toISOString();
+  users.forEach(u => { if (premiumNumberDigits(u.boundNumber) === number && !isAdminAccount(u)) {
+    u.isPremium = false; u.proPlan = false; u.premiumUntil = null; u.proPlanUntil = null; u.boundNumber = '';
+  }});
+  saveUsers();
+  premiumNumberLog('revoke', number, { by: req.account.username || '' });
+  savePremiumNumbers(); res.json({ success: true });
+});
+app.post('/api/admin/premium/replace', requireUser, adminOnly, (req, res) => {
+  const from = premiumNumberDigits(req.body && req.body.from), to = premiumNumberDigits(req.body && req.body.to);
+  if (from.length < 8 || to.length < 8 || from === to) return res.status(400).json({ success: false, error: 'Enter two different full phone numbers.' });
+  const row = premiumNumberData.numbers.find(x => x.number === from);
+  if (!row) return res.status(404).json({ success: false, error: 'Premium number not found.' });
+  if (premiumNumberData.numbers.some(x => x.number === to)) return res.status(409).json({ success: false, error: 'The replacement number already has a Premium record.' });
+  row.number = to; row.owner = premiumNumberOwner(to);
+  users.forEach(u => { if (premiumNumberDigits(u.boundNumber) === from) u.boundNumber = to; });
+  saveUsers();
+  premiumNumberLog('replace', to, { from, by: req.account.username || '' });
+  savePremiumNumbers(); res.json({ success: true, number: to, until: row.until });
+});
+app.delete('/api/admin/premium/history/:number', requireUser, adminOnly, (req, res) => {
+  const number = premiumNumberDigits(req.params.number);
+  const before = premiumNumberData.history.length;
+  premiumNumberData.history = premiumNumberData.history.filter(x => x.number !== number);
+  premiumNumberData.numbers = premiumNumberData.numbers.filter(x => x.number !== number || Date.parse(x.until || '') > Date.now());
+  savePremiumNumbers(); res.json({ success: true, removed: before - premiumNumberData.history.length });
+});
+app.post('/api/admin/number/detach', requireUser, adminOnly, (req, res) => {
+  const number = premiumNumberDigits(req.body && req.body.number);
+  if (number.length < 8) return res.status(400).json({ success: false, error: 'Enter the full phone number with country code.' });
+  let changed = false;
+  users.forEach(u => { if (premiumNumberDigits(u.boundNumber) === number) {
+    u.boundNumber = ''; changed = true;
+  }});
+  if (changed) saveUsers();
+  res.json({ success: true, message: changed ? 'The number has been detached from its account.' : 'No account was linked to that number.' });
+});
+app.get('/api/admin/users/:userId/premium-log', requireUser, adminOnly, (req, res) => {
+  const u = users.find(x => x.id === req.params.userId);
+  if (!u) return res.status(404).json({ success: false, error: 'User not found.' });
+  const numbers = premiumNumberData.numbers.filter(x => premiumNumberDigits(x.number) === premiumNumberDigits(u.phone) ||
+    premiumNumberDigits(x.number) === premiumNumberDigits(u.boundNumber));
+  const log = premiumNumberData.history.filter(x => numbers.some(n => n.number === x.number))
+    .map(x => ({ ...x, action: x.action === 'grant' ? 'grant' : 'revoke' }));
+  res.json({ success: true, user: publicUser(u), numbers, log });
+});
+
+
+// Compatibility endpoint used by the Admin → All chats screen.
+app.get('/api/dm/inbox', requireUser, requireV12Staff, (req, res) => {
+  const all = Object.entries(v12Data.adminChats || {}).flatMap(([key, messages]) => {
+    const [userId, adminId] = key.split(':');
+    const fresh = v12FreshMessages(messages);
+    const user = users.find(x => x.id === userId);
+    const admin = users.find(x => x.id === adminId);
+    if (!user || !fresh.length) return [];
+    const last = fresh[fresh.length - 1];
+    return [{ id: userId, userId, username: user.username || user.name || 'User',
+      photo: user.photo || user.avatar || '', adminId, adminName: admin ? (admin.username || admin.name) : 'Admin',
+      text: last.text || (last.photo ? '📷 Photo attachment' : ''), at: last.createdAt || '',
+      from: last.from === adminId ? 'admin' : 'user', read: !!last.read,
+      unread: fresh.filter(m => m.from === userId && !m.read).length }];
+  });
+  all.sort((a,b) => Date.parse(b.at || 0) - Date.parse(a.at || 0));
+  res.json({ success: true, threads: all });
 });
 
 // ===== 404 FOR API =====
