@@ -1,0 +1,11 @@
+{
+  "appUrl": "https://kingmdv4.onrender.com",
+  "google": {
+    "clientId": "PASTE_GOOGLE_CLIENT_ID_HERE",
+    "clientSecret": "PASTE_GOOGLE_CLIENT_SECRET_HERE"
+  },
+  "github": {
+    "clientId": "Ov23liEmq0eYJST9pPKp",
+    "clientSecret": "037d10097444c427b8dacebde082f29c8f66f7c5"
+  }
+}
