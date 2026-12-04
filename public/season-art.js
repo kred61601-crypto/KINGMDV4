@@ -143,7 +143,7 @@
         b = 'M44 40C78 52 112 28 146 44C168 54 186 46 204 40V140C186 146 168 154 146 144C112 128 78 152 44 140Z';
     var s = '<defs>' + SH +
       '<linearGradient id="saPl" x1="0" x2="1"><stop offset="0" stop-color="#f3f4f6"/><stop offset=".5" stop-color="#9ca3af"/><stop offset="1" stop-color="#4b5563"/></linearGradient>' +
-      '<linearGradient id="saFl" x1="0" x2="1"><stop offset="0" stop-color="#008751"/><stop offset=".333" stop-color="#008751"/><stop offset=".333" stop-color="#ffffff"/><stop offset=".666" stop-color="#ffffff"/><stop offset=".666" stop-color="#008751"/><stop offset="1" stop-color="#008751"/></linearGradient>' +
+      '<linearGradient id="saFl" x1="0" x2="1"><stop offset="0" stop-color="#050505"/><stop offset=".27" stop-color="#050505"/><stop offset=".30" stop-color="#fff"/><stop offset=".34" stop-color="#b5121b"/><stop offset=".63" stop-color="#b5121b"/><stop offset=".67" stop-color="#fff"/><stop offset=".71" stop-color="#087a3e"/><stop offset="1" stop-color="#087a3e"/></linearGradient>' +
       '<linearGradient id="saFs" x1="0" x2="1"><stop offset="0" stop-color="#000" stop-opacity=".18"/><stop offset=".25" stop-color="#fff" stop-opacity=".18"/><stop offset=".5" stop-color="#000" stop-opacity=".16"/><stop offset=".75" stop-color="#fff" stop-opacity=".16"/><stop offset="1" stop-color="#000" stop-opacity=".2"/></linearGradient>' +
       '<radialGradient id="saBall" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fffbe0"/><stop offset=".4" stop-color="#fbbf24"/><stop offset="1" stop-color="#92400e"/></radialGradient></defs>' +
       '<ellipse cx="44" cy="276" rx="44" ry="7" fill="url(#saSh)"/>' +
@@ -151,6 +151,7 @@
       '<path d="M26 262H62L58 274H30Z" fill="#374151"/>' +
       '<path d="' + a + '" fill="url(#saFl)"><animate attributeName="d" values="' + a + ';' + b + ';' + a + '" dur="2.8s" repeatCount="indefinite"/></path>' +
       '<path d="' + a + '" fill="url(#saFs)"><animate attributeName="d" values="' + a + ';' + b + ';' + a + '" dur="2.8s" repeatCount="indefinite"/></path>' +
+      '<g transform="translate(124 91)"><path d="M-8-30L0-38L8-30L13 0L0 31L-13 0Z" fill="#fff" stroke="#171717" stroke-width="2.2"/><path d="M0-34V27M-9-24L9 20M9-24L-9 20" stroke="#171717" stroke-width="2.3" stroke-linecap="round"/><path d="M-3-35L0-42L3-35" fill="#b5121b"/></g>' +
       spark(184, 200, 8, '#4ade80', 0) + spark(120, 214, 6, '#fff', 1);
     return wrap('0 0 220 290', s, 220, 290);
   }
