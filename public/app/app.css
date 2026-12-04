@@ -424,3 +424,6 @@ html.season-fig body[data-scr=home] #app::after{content:'';position:absolute;rig
 html:root .bar .brand b{background:linear-gradient(90deg,#3b82f6,#22c55e,#facc15,#f472b6,#a855f7,#3b82f6);background-size:300% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;animation:ehHue 14s linear infinite}
 @keyframes ehHue{0%{background-position:0% 50%}100%{background-position:300% 50%}}
 @media (prefers-reduced-motion:reduce){html:root .bar .brand b{animation:none}}
+
+/* Keep Father Christmas and his gifts visible on the right side of the seasonal greeting card. */
+.sxc.pic{background-position:right center}
