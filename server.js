@@ -485,18 +485,18 @@ app.get('/api/announcements', (req,res)=>{
   const active=announcements.filter(x=>x.active!==false);
   res.json({success:true,items:active.map(x=>({id:x.id,type:x.type,title:x.title,body:x.body,version:x.version,date:x.createdAt})),features:active.filter(x=>x.type==='feature').map(x=>({id:x.id,title:x.title,body:x.body})),changelog:active.filter(x=>x.type==='changelog').map(x=>({id:x.id,title:x.title,body:x.body,version:x.version,date:x.createdAt}))});
 });
-app.get('/api/admin/announcements', requireUser, adminOnly, (req,res)=>res.json({success:true,items:announcements.map(x=>({id:x.id,type:x.type,title:x.title,body:x.body,version:x.version,active:x.active!==false,createdAt:x.createdAt}))}));
-app.post('/api/admin/announcements', requireUser, adminOnly, (req,res)=>{
+app.get('/api/admin/announcements', requireUser, requireAnnouncementAdmin, (req,res)=>res.json({success:true,items:announcements.map(x=>({id:x.id,type:x.type,title:x.title,body:x.body,version:x.version,active:x.active!==false,createdAt:x.createdAt}))}));
+app.post('/api/admin/announcements', requireUser, requireAnnouncementAdmin, (req,res)=>{
   const b=req.body||{}, type=String(b.type||''), title=String(b.title||'').trim().slice(0,140), body=String(b.body||'').trim().slice(0,5000), version=String(b.version||'').trim().slice(0,40);
   if(!['feature','changelog'].includes(type)) return res.status(400).json({success:false,error:'Choose a valid announcement type.'});
   if(!title) return res.status(400).json({success:false,error:'Add a title first.'});
   const row={id:crypto.randomUUID(),type,title,body,version,active:true,createdAt:new Date().toISOString()}; announcements.unshift(row); announcements=announcements.slice(0,300); saveJsonFile(ANNOUNCEMENTS_FILE,announcements); res.json({success:true,item:row});
 });
-app.post('/api/admin/announcements/:id/toggle', requireUser, adminOnly, (req,res)=>{
+app.post('/api/admin/announcements/:id/toggle', requireUser, requireAnnouncementAdmin, (req,res)=>{
   const row=announcements.find(x=>x.id===req.params.id); if(!row) return res.status(404).json({success:false,error:'Announcement not found.'});
   row.active=row.active===false; saveJsonFile(ANNOUNCEMENTS_FILE,announcements); res.json({success:true,active:row.active});
 });
-app.delete('/api/admin/announcements/:id', requireUser, adminOnly, (req,res)=>{
+app.delete('/api/admin/announcements/:id', requireUser, requireAnnouncementAdmin, (req,res)=>{
   const before=announcements.length; announcements=announcements.filter(x=>x.id!==req.params.id); if(before===announcements.length) return res.status(404).json({success:false,error:'Announcement not found.'});
   saveJsonFile(ANNOUNCEMENTS_FILE,announcements); res.json({success:true});
 });
@@ -928,6 +928,9 @@ app.post('/request-pairing', async (req, res) => {
   }
   pairTokens.delete(token);
   const phoneNumber = normalizePhone(body.phoneNumber || '');
+  if (Array.isArray(holdNumbers) && holdNumbers.some(x => normalizePhone(x.number) === phoneNumber)) {
+    return res.status(403).json({ success: false, error: 'Your number is on hold. Contact KING MD support.' });
+  }
   if (!/^\d{8,15}$/.test(phoneNumber)) {
     return res.status(400).json({ success: false, error: 'Enter a valid phone number with country code.' });
   }
@@ -1734,7 +1737,7 @@ function adminDbFileStats() {
 function adminDbConfiguredUri(store) {
   if (store === 'chat') return process.env.CHAT_MONGODB_URI || '';
   if (store === 'new') return process.env.SESSIONS_MONGODB_URI || '';
-  const m = /^new([2-9]|[12][0-9]|30)$/.exec(store);
+  const m = /^new([2-8])$/.exec(store);
   if (m) return process.env['SESSIONS_MONGODB_URI_' + m[1]] || '';
   return '';
 }
@@ -1771,7 +1774,7 @@ app.get('/api/admin/db/overview', requireUser, adminOnly, (req, res) => {
       bots: { count: Array.isArray(botRecords) ? botRecords.length : 0, lastSaveAt: st.lastSaveAt },
       databases: [], storage: 'local-json', files: st.files });
   }
-  if (!/^new([2-9]|[12][0-9]|30)?$/.test(store)) return res.status(400).json({ success: false, error: 'Unknown database store.' });
+  if (!/^new([2-8])?$/.test(store)) return res.status(400).json({ success: false, error: 'Unknown database store.' });
   const uri = adminDbConfiguredUri(store);
   if (!uri) return res.json({ success: true, configured: false, connected: false, name: store });
   return res.json({ success: true, configured: true, connected: false, name: store,
@@ -1838,13 +1841,6 @@ app.get('/api/admin/servers/list', requireUser, adminOnly, handleServerList);
 app.get('/admin/servers/list', requireUser, adminOnly, handleServerList);
 app.get('/api/admin/servers', requireUser, adminOnly, handleServerList);
 app.get('/api/admin/servers/alerts', requireUser, adminOnly, (req, res) => res.json({ success: true, problems: [], overLimit: [] }));
-// Status polling endpoint for the server-account move screen. An idle response is
-// returned until a transfer job is started; this avoids a missing-route error.
-const moveAccountStatus = (req, res) => res.json({ success: true, running: false,
-  total: 0, moved: 0, failed: 0, current: '', finishedAt: null, state: 'idle',
-  notice: 'No server-account transfer is currently running.' });
-app.get('/api/admin/servers/move-account/status', requireUser, adminOnly, moveAccountStatus);
-app.get('/admin/servers/move-account/status', requireUser, adminOnly, moveAccountStatus);
 
 function handleAddServer(req, res) {
   const body = req.body || {};
@@ -2927,7 +2923,7 @@ app.get('/api/v12/announcements', requireUser, (req,res) => {
   const posts=v12Data.posts.filter(p=>!p.deletedAt).map(p=>v12PostView(p,req.account));
   res.json({success:true,posts});
 });
-app.post('/api/v12/announcements', requireUser, requireReportAdmin, (req,res) => {
+app.post('/api/v12/announcements', requireUser, requireAnnouncementAdmin, (req,res) => {
   const b=req.body||{}, text=String(b.text||'').trim().slice(0,5000), photo=String(b.photo||'');
   if(!text && !photo) return res.status(400).json({success:false,error:'Add announcement text or a photo.'});
   if(photo && (photo.length>4_000_000 || !/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(photo))) return res.status(400).json({success:false,error:'Use an image smaller than 3 MB.'});
@@ -2935,7 +2931,7 @@ app.post('/api/v12/announcements', requireUser, requireReportAdmin, (req,res) =>
   v12Data.posts.unshift(p); v12Data.posts=v12Data.posts.slice(0,300); saveV12();
   res.json({success:true,post:v12PostView(p,req.account)});
 });
-app.put('/api/v12/announcements/:id', requireUser, requireReportAdmin, (req,res) => {
+app.put('/api/v12/announcements/:id', requireUser, requireAnnouncementAdmin, (req,res) => {
   const p=v12Data.posts.find(x=>x.id===req.params.id && !x.deletedAt);
   if(!p) return res.status(404).json({success:false,error:'Announcement not found.'});
   const b=req.body||{}, text=String(b.text==null?p.text:b.text).trim().slice(0,5000), photo=String(b.photo==null?p.photo:b.photo);
@@ -2943,7 +2939,7 @@ app.put('/api/v12/announcements/:id', requireUser, requireReportAdmin, (req,res)
   if(photo && (photo.length>4_000_000 || !/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(photo))) return res.status(400).json({success:false,error:'Use an image smaller than 3 MB.'});
   p.text=text;p.photo=photo;p.editedAt=new Date().toISOString();saveV12();res.json({success:true,post:v12PostView(p,req.account)});
 });
-app.delete('/api/v12/announcements/:id', requireUser, requireReportAdmin, (req,res) => {
+app.delete('/api/v12/announcements/:id', requireUser, requireAnnouncementAdmin, (req,res) => {
   const before=v12Data.posts.length;v12Data.posts=v12Data.posts.filter(p=>p.id!==req.params.id);
   if(before===v12Data.posts.length)return res.status(404).json({success:false,error:'Announcement not found.'});
   saveV12();res.json({success:true});
@@ -3003,6 +2999,181 @@ app.get('/api/v12/profile/:username/reposts', requireUser, (req,res) => {
   const u=findUsername(req.params.username);if(!u)return res.status(404).json({success:false,error:'User not found.'});
   const items=v12Data.posts.filter(p=>(p.reposts||[]).includes(u.id)&&!p.deletedAt).map(p=>v12PostView(p,req.account));
   res.json({success:true,posts:items});
+});
+
+
+// ===== Compatibility APIs required by the existing KING MD V4 admin and announcement screens =====
+const HOLD_NUMBERS_FILE = path.join(DATA_DIR, 'hold-numbers.json');
+let holdNumbers = loadJsonFile(HOLD_NUMBERS_FILE, []);
+if (!Array.isArray(holdNumbers)) holdNumbers = [];
+function saveHoldNumbers() { saveJsonFile(HOLD_NUMBERS_FILE, holdNumbers); }
+
+function requireAnnouncementAdmin(req, res, next) {
+  const u = req.account;
+  if (!isAdminAccount(u)) return res.status(403).json({ success: false, error: 'Admin only' });
+  if (!isOwner(u.email, u.phone, u.githubUsername) &&
+      Array.isArray(u.adminPermissions) && !u.adminPermissions.includes('announcements')) {
+    return res.status(403).json({ success: false, error: 'Your admin role does not include announcements access. Ask the owner to update your permissions.' });
+  }
+  next();
+}
+
+// The statistics screen expects a stable object even when optional payment providers are not configured.
+app.get('/api/admin/dashboard', requireUser, adminOnly, (req, res) => {
+  try {
+    const now = new Date(), day = now.toISOString().slice(0, 10);
+    const todayRows = (rows) => (Array.isArray(rows) ? rows : []).filter(x => String(x.createdAt || x.date || '').slice(0, 10) === day);
+    const todayPayments = todayRows(payments);
+    const todayReports = todayRows(supportReports);
+    const todayBots = todayRows(botRecords);
+    const todayUsers = todayRows(users);
+    const todayRevenue = todayPayments.filter(x => x.status === 'paid' || x.status === 'success' || x.paid === true)
+      .reduce((n, x) => n + (Number(x.amount || x.total || x.ksh || 0) || 0), 0);
+    const counts = countBots();
+    const totalUsers = users.length;
+    const premium = users.filter(u => isPremiumUser(u)).length;
+    const series = Array.from({ length: 14 }, (_, i) => {
+      const d = new Date(now); d.setDate(now.getDate() - (13 - i));
+      const key = d.toISOString().slice(0, 10);
+      const pick = rows => (Array.isArray(rows) ? rows : []).filter(x => String(x.createdAt || x.date || '').slice(0, 10) === key);
+      return { day: key, date: key, revenue: pick(payments).filter(x => x.status === 'paid' || x.status === 'success' || x.paid === true).reduce((n,x)=>n+(Number(x.amount||x.total||x.ksh||0)||0),0),
+        signups: pick(users).length, reactions: 0 };
+    });
+    const onlineNow = counts.online;
+    const appToday = todayUsers.filter(u => u.platform === 'app' || u.source === 'app').length;
+    res.json({ success: true, day,
+      today: { revenue: todayRevenue, payments: todayPayments.length, failedPayments: todayPayments.filter(x => x.status === 'failed').length,
+        revenueBy: { korapay: { payments: 0, money: 0 }, flutterwave: { payments: 0, money: 0 } },
+        signups: todayUsers.length, reactions: 0, reactReq: 0, votes: 0, voteReq: 0, deployed: todayBots.length, reports: todayReports.length },
+      total: { users: totalUsers, premium, premiumSoon: users.filter(u => { const t=Date.parse(u.premiumUntil||u.proPlanUntil||''); return t>Date.now() && t<Date.now()+7*86400000; }).length,
+        revenue: payments.filter(x => x.status === 'paid' || x.status === 'success' || x.paid === true).reduce((n,x)=>n+(Number(x.amount||x.total||x.ksh||0)||0),0),
+        payments: payments.length, reactions: 0, deployed: botRecords.length, walletCoins: users.reduce((n,u)=>n+(Number(u.coins||u.kmCoins||0)||0),0) },
+      online: { site: 0, app: 0, now: onlineNow }, app: { usersToday: appToday, guestsToday: 0, newToday: appToday, today: appToday },
+      series, balances: { korapay: 0, flutterwave: 0 }, at: Date.now() });
+  } catch (e) {
+    console.error('[admin dashboard]', e);
+    res.status(500).json({ success: false, error: 'Could not build dashboard statistics.' });
+  }
+});
+
+// Hold-number list/create/release. This is separate from user-account freezes.
+app.get('/api/admin/freezes', requireUser, adminOnly, (req, res) => res.json({ success: true, freezes: holdNumbers }));
+app.post('/api/admin/freezes', requireUser, adminOnly, (req, res) => {
+  const number = normalizePhone((req.body || {}).number || '');
+  const reason = String((req.body || {}).reason || '').trim().slice(0, 200);
+  if (!/^\d{8,15}$/.test(number)) return res.status(400).json({ success: false, error: 'Enter a valid phone number with country code.' });
+  if (holdNumbers.some(x => normalizePhone(x.number) === number)) return res.status(409).json({ success: false, error: 'That number is already on hold.' });
+  const row = { number, reason, frozenAt: new Date().toISOString(), frozenBy: req.account.username || req.account.email || 'Admin' };
+  holdNumbers.unshift(row); saveHoldNumbers(); res.status(201).json({ success: true, freeze: row, freezes: holdNumbers });
+});
+app.delete('/api/admin/freezes/:number', requireUser, adminOnly, (req, res) => {
+  const number = normalizePhone(req.params.number || ''), before = holdNumbers.length;
+  holdNumbers = holdNumbers.filter(x => normalizePhone(x.number) !== number);
+  if (before === holdNumbers.length) return res.status(404).json({ success: false, error: 'Held number not found.' });
+  saveHoldNumbers(); res.json({ success: true, freezes: holdNumbers });
+});
+
+// The project currently stores external engine URLs, not provider API keys. Return a valid
+// empty account list rather than fabricating host-account dates or key health.
+app.get('/api/admin/heroku', requireUser, adminOnly, (req, res) => {
+  res.json({ success: true, accounts: [], notice: 'This deployment uses registered external bot servers. No provider account keys are stored in the site.' });
+});
+
+// Bot-site builder has no persistence/deployment service in this source package yet.
+// Return an intentional development state instead of a broken missing-route error.
+app.get('/api/botsite/info', (req, res) => {
+  const u = currentUser(req);
+  res.json({ success: false, dev: true, open: false, mine: [], colours: ['#7c3aed', '#ec4899', '#0ea5e9'],
+    error: 'The Bot Site builder is not enabled in this deployment yet.' });
+});
+
+// Existing public Announcements UI calls /api/ann/* and /api/admin/ann.
+// Reuse the persistent v12 post store so existing posts remain intact.
+function annUiView(p, me) {
+  const author = users.find(u => u.id === p.authorId) || { username: 'KING MD', avatar: '/logo.png' };
+  const likes = Array.isArray(p.likes) ? p.likes : [], reposts = Array.isArray(p.reposts) ? p.reposts : [];
+  const comments = Array.isArray(p.comments) ? p.comments : [];
+  return { id: p.id, text: p.text || '', image: p.photo || '', imgW: p.imgW || 0, imgH: p.imgH || 0,
+    by: { username: author.username || author.name || 'KING MD', photo: author.avatar || author.photo || '/logo.png' },
+    createdAt: p.createdAt, editedAt: p.editedAt || null, pinned: !!p.pinned,
+    likes: likes.length, liked: !!(me && likes.includes(me.id)), reposts: reposts.length,
+    reposted: !!(me && reposts.includes(me.id)), comments: comments.length, commentsOn: p.commentsOn !== false,
+    views: Number(p.views || 0) };
+}
+function annCanPost(u) {
+  return !!(u && isAdminAccount(u) && (isOwner(u.email, u.phone, u.githubUsername) ||
+    !Array.isArray(u.adminPermissions) || u.adminPermissions.includes('announcements')));
+}
+app.get('/api/ann/unread', (req, res) => {
+  const u = currentUser(req); const since = u && Date.parse(u.annSeenAt || '') || 0;
+  const count = v12Data.posts.filter(p => !p.deletedAt && Date.parse(p.createdAt || '') > since).length;
+  res.json({ success: true, count });
+});
+app.post('/api/ann/seen', requireUser, (req, res) => {
+  req.account.annSeenAt = new Date().toISOString(); saveUsers(); res.json({ success: true });
+});
+app.get('/api/ann/posts', (req, res) => {
+  const me = currentUser(req), before = String(req.query.before || '');
+  let rows = v12Data.posts.filter(p => !p.deletedAt);
+  if (before) { const at = rows.findIndex(p => p.id === before); if (at >= 0) rows = rows.slice(at + 1); }
+  const page = rows.slice(0, 20);
+  res.json({ success: true, canPost: annCanPost(me), posts: page.map(p => annUiView(p, me)), more: rows.length > page.length });
+});
+app.post('/api/admin/ann', requireUser, requireAnnouncementAdmin, (req, res) => {
+  const b = req.body || {}, text = String(b.text || '').trim().slice(0, 4000), image = String(b.image || '');
+  if (!text && !image) return res.status(400).json({ success: false, error: 'Write an announcement or add a picture.' });
+  if (image && (image.length > 4_000_000 || !/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(image)))
+    return res.status(400).json({ success: false, error: 'Use an image smaller than 3 MB.' });
+  const p = { id: crypto.randomUUID(), authorId: req.account.id, text, photo: image, imgW: Number(b.imgW)||0, imgH: Number(b.imgH)||0,
+    commentsOn: b.commentsOn !== false, createdAt: new Date().toISOString(), editedAt: null, likes: [], reposts: [], comments: [], views: 0 };
+  v12Data.posts.unshift(p); v12Data.posts = v12Data.posts.slice(0, 300); saveV12();
+  res.status(201).json({ success: true, post: annUiView(p, req.account) });
+});
+app.put('/api/admin/ann/:id', requireUser, requireAnnouncementAdmin, (req, res) => {
+  const p = v12Data.posts.find(x => x.id === req.params.id && !x.deletedAt);
+  if (!p) return res.status(404).json({ success: false, error: 'Announcement not found.' });
+  const b = req.body || {};
+  if (b.text != null) p.text = String(b.text).trim().slice(0, 4000);
+  if (b.commentsOn != null) p.commentsOn = !!b.commentsOn;
+  if (!p.text && !p.photo) return res.status(400).json({ success: false, error: 'An announcement cannot be empty.' });
+  p.editedAt = new Date().toISOString(); saveV12(); res.json({ success: true, post: annUiView(p, req.account) });
+});
+app.delete('/api/admin/ann/:id', requireUser, requireAnnouncementAdmin, (req, res) => {
+  const p = v12Data.posts.find(x => x.id === req.params.id);
+  if (!p) return res.status(404).json({ success: false, error: 'Announcement not found.' });
+  p.deletedAt = new Date().toISOString(); saveV12(); res.json({ success: true });
+});
+app.post('/api/ann/posts/:id/like', requireUser, (req, res) => {
+  const p = v12Data.posts.find(x => x.id === req.params.id && !x.deletedAt); if (!p) return res.status(404).json({ success:false,error:'Post not found.' });
+  p.likes = Array.isArray(p.likes) ? p.likes : []; const i = p.likes.indexOf(req.account.id);
+  if (i >= 0) p.likes.splice(i,1); else p.likes.push(req.account.id);
+  saveV12(); res.json({ success:true, liked:i<0, count:p.likes.length });
+});
+app.post('/api/ann/posts/:id/repost', requireUser, (req, res) => {
+  const p = v12Data.posts.find(x => x.id === req.params.id && !x.deletedAt); if (!p) return res.status(404).json({ success:false,error:'Post not found.' });
+  p.reposts = Array.isArray(p.reposts) ? p.reposts : []; const i = p.reposts.indexOf(req.account.id);
+  if (i >= 0) p.reposts.splice(i,1); else p.reposts.push(req.account.id);
+  saveV12(); res.json({ success:true, reposted:i<0, count:p.reposts.length });
+});
+app.post('/api/ann/posts/:id/view', (req, res) => {
+  const p = v12Data.posts.find(x => x.id === req.params.id && !x.deletedAt); if (!p) return res.status(404).json({ success:false,error:'Post not found.' });
+  p.views = Number(p.views||0)+1; saveV12(); res.json({ success:true, views:p.views });
+});
+app.get('/api/ann/posts/:id/comments', (req, res) => {
+  const p = v12Data.posts.find(x => x.id === req.params.id && !x.deletedAt); if (!p) return res.status(404).json({ success:false,error:'Post not found.' });
+  res.json({ success:true, comments:(p.comments||[]).map(c=>({ ...c, by: v12User(users.find(u=>u.id===c.userId)||{username:'User'}) })) });
+});
+app.post('/api/ann/posts/:id/comments', requireUser, (req, res) => {
+  const p = v12Data.posts.find(x => x.id === req.params.id && !x.deletedAt); if (!p) return res.status(404).json({ success:false,error:'Post not found.' });
+  const text = String((req.body||{}).text||'').trim().slice(0,500); if (!text) return res.status(400).json({success:false,error:'Write a comment first.'});
+  const c = { id:crypto.randomUUID(), userId:req.account.id, text, createdAt:new Date().toISOString(), likes:[] };
+  p.comments = Array.isArray(p.comments) ? p.comments : []; p.comments.push(c); saveV12();
+  res.json({success:true,comment:{...c,by:v12User(req.account)}});
+});
+app.get('/api/ann/reposts/:username', (req, res) => {
+  const u = findUsername(req.params.username); if (!u) return res.status(404).json({success:false,error:'User not found.'});
+  const posts = v12Data.posts.filter(p=>(p.reposts||[]).includes(u.id)&&!p.deletedAt).map(p=>annUiView(p,u));
+  res.json({success:true,posts});
 });
 
 // ===== 404 FOR API =====
