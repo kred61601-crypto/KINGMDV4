@@ -188,8 +188,8 @@ body[data-season] .logo::before,body[data-season] .sf-logo::before{content:'';po
 body[data-season] .brand-logo{position:relative;overflow:visible}
 body[data-season] .brand-logo img{border-radius:50%}
 body[data-season] .brand-logo::before{content:'';position:absolute;left:-9px;top:-27px;width:66px;height:54px;background:var(--sx-hat,none) center/contain no-repeat;transform:rotate(-12deg);pointer-events:none;z-index:2}
-body[data-season=independence] .logo img,body[data-season=independence] .sf-logo img{box-shadow:0 0 0 2px #fff,0 0 0 4px #16a34a}
-body[data-season=independence] .brand-logo{box-shadow:0 0 0 3px #fff,0 0 0 6px #16a34a}
+body[data-season=independence] .logo img,body[data-season=independence] .sf-logo img{box-shadow:0 0 0 2px #fff,0 0 0 4px #111827,0 0 0 6px #b91c1c,0 0 0 8px #fff,0 0 0 10px #166534}
+body[data-season=independence] .brand-logo{box-shadow:0 0 0 2px #fff,0 0 0 4px #111827,0 0 0 6px #b91c1c,0 0 0 8px #fff,0 0 0 10px #166534}
 body[data-season=christmas][data-accent=pink]{--p:#dc2626;--pd:#b91c1c;--pl:#f87171;--p-rgb:220,38,38;--s:#22c55e;--ac:#dc2626}
 body[data-season=newyear][data-accent=pink]{--p:#f59e0b;--pd:#d97706;--pl:#fbbf24;--p-rgb:245,158,11;--s:#a78bfa;--ac:#f59e0b}
 body[data-season=halloween][data-accent=pink]{--p:#f97316;--pd:#ea580c;--pl:#fb923c;--p-rgb:249,115,22;--s:#8b5cf6;--ac:#f97316}
@@ -6602,7 +6602,7 @@ const A = {
       const old = document.getElementById('seasonFx'); if (old) old.remove();
       if (opts.cache) { try { id && S ? localStorage.setItem('eh_season', id) : localStorage.removeItem('eh_season'); } catch (_) {} }
       this._season = S ? id : '';
-      this._xmasDeco(!!S && (id === 'christmas' || id === 'independence'));
+      this._xmasDeco(!!S && id === 'christmas');
       this._seasonFig(S && id !== 'christmas' ? id : '');
       if (!S) { b.removeAttribute('data-season'); b.style.removeProperty('--sx-hat'); b.style.removeProperty('--sx-edge'); this._syncThemeColor(); return; }
       const url = (svg) => `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
