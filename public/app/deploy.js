@@ -184,7 +184,7 @@
       (function poll() {
         qrLoop = setTimeout(function () {
           if (stop || !alive) return;
-          KM.api('/api/pair-qr', { method: 'POST', auth: false, timeout: 12000, body: { qrToken: d.qrToken } }).then(function (r) {
+          KM.api('/request-qr-status?deviceId=' + encodeURIComponent(KM.devId()), { method: 'GET', auth: false, timeout: 12000 }).then(function (r) {
             if (stop) return; var x = r.d || {};
             if (x.frozen) { KM.frozenSheet(x.reason); return end2('<span style="color:#f87171"><b>Your number has been banned by an admin from deploying this bot.</b></span>'); }
             if (x.connected) {
@@ -193,7 +193,7 @@
               (function () { var kq = 0, wq = setInterval(function () { if (!alive || ++kq > 30) { clearInterval(wq); return; } pollStates().then(function () { paintBots(); if (x.number && online[x.number] === 'online') clearInterval(wq); }); }, 4000); })(); return;
             }
             if (x.expired || Date.now() > end + 3000) return end2('<span style="color:#f59e0b"><b>QR code expired.</b> Please generate a new one.</span>');
-            if (x.qr) img.src = x.qr;
+            if (x.qrImage) img.src = x.qrImage;
             poll();
           }).catch(function () { poll(); });
         }, 3000);
@@ -233,7 +233,7 @@
         if (cfSite && !cf) { busy = false; btn.classList.remove('busy'); return null; }
         var bar = $('[data-bar]', body), fill = $('[data-fill]', body); bar.hidden = false; var prog = 0; fill.style.width = '0';
         var iv = setInterval(function () { prog = Math.min(90, prog + Math.random() * 15); fill.style.width = prog + '%'; }, 200);
-        return KM.api('/request-pairing', { method: 'POST', timeout: 60000, body: { confirmReplace: confirmReplace ? true : undefined, phoneNumber: phone, deviceId: KM.devId(), username: u ? u.username : null, pairToken: pairToken, cfToken: cf, mode: pairMode === 'qr' ? 'qr' : undefined, altcha: pairMode === 'qr' ? alt : undefined } }).then(function (r) {
+        return KM.api(pairMode === 'qr' ? '/request-qr' : '/request-pairing', { method: 'POST', timeout: 60000, body: pairMode === 'qr' ? { deviceId: KM.devId(), pairToken: pairToken } : { confirmReplace: confirmReplace ? true : undefined, phoneNumber: phone, deviceId: KM.devId(), username: u ? u.username : null, pairToken: pairToken, cfToken: cf } }).then(function (r) {
           clearInterval(iv); fill.style.width = '100%'; pairToken = null; getToken(); if (cfId != null && window.turnstile) { try { window.turnstile.reset(cfId); } catch (e) {} } cfTok = null;
           setTimeout(function () { bar.hidden = true; fill.style.width = '0'; }, 450);
           var d = r.d || {}; busy = false; btn.classList.remove('busy');
@@ -242,7 +242,7 @@
               var list = sess(), x = { phoneNumber: phone, timestamp: Date.now(), status: 'active', deviceId: KM.devId() }, i = -1; list.forEach(function (s, k) { if (s.phoneNumber === phone) i = k; });
               if (i >= 0) list[i] = x; else list.push(x); saveSess(list); online[digits(phone)] = 'pairing';
             }
-            if (d.mode === 'qr' && d.qr) showQr(d, phone); else showCode(d.pairingCode, phone); paintBots(); KM.buzz(25);
+            if (pairMode === 'qr' && d.qrImage) showQr({ qr: d.qrImage, expiresInMs: 30000 }, phone); else showCode(d.pairingCode, phone); paintBots(); KM.buzz(25);
             KM.toast((d.mode === 'qr' ? 'QR code ready!' : 'Pairing code ready!') + (d.serverInfo && d.serverInfo.serverUsed ? ' Server: ' + d.serverInfo.serverUsed : ''), 'ok');
             if (KM.user) KM.refreshUser().then(paintBots); $('[data-phone]', body).value = '';
           } else if (d.code === 'NEED_ALTCHA') KM.toast(d.error || 'Please tick the verification box', 'er');

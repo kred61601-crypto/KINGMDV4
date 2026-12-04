@@ -67,7 +67,7 @@
           '<div class="ptiles">' + tile('heart', 'Channel Reacts', d.react) + tile('poll', 'Poll Votes', d.vote) + '</div>' +
           (d.bonus && (d.bonus.react || d.bonus.vote) ? '<div class="note" style="text-align:center;margin-top:8px">Extra uses: ' + [d.bonus.react ? d.bonus.react + ' react' + (d.bonus.react === 1 ? '' : 's') : '', d.bonus.vote ? d.bonus.vote + ' vote' + (d.bonus.vote === 1 ? '' : 's') : ''].filter(Boolean).join(' · ') + ' (used before coins)</div>' : '') +
           '<div class="grp" style="margin-top:14px"><div class="row"><div class="rt"><small>Premium bot number</small><b>' + (d.number ? '+' + esc(d.number) : '—') + '</b></div></div><div class="row"><div class="rt"><small>Premium uses reset in</small><b>' + resetIn(Date.parse(d.resetAt)) + '</b></div></div></div>' +
-          (used ? '<button class="btn alt block tap" style="margin-top:14px" data-refill>' + ic('refresh') + ' Refill Premium uses — ₦' + Number(d.refillPrice || KM.refillPrice || 0).toLocaleString() + '</button>' : '') +
+          (used ? '<button class="btn alt block tap" style="margin-top:14px" data-refill>' + ic('refresh') + ' Refill Premium uses — KSh ' + Number(d.refillPrice || KM.refillPrice || 0).toLocaleString() + '</button>' : '') +
           '<button class="btn gold block tap" style="margin-top:14px" data-pay>' + ic('refresh') + ' Renew Premium</button>' +
           '<div class="note" style="text-align:center">Starts after your current Premium ends on ' + KM.date(d.until) + ' — you don\'t lose any days.</div>' +
           '<button class="btn alt block tap" style="margin-top:12px" data-allperks>' + ic('gem') + ' All Premium perks</button>';
@@ -231,13 +231,13 @@
     var s = KM.sheet({ title: 'Refill Premium uses', html:
       '<div class="sub" style="margin-bottom:14px">' + (feature === 'cv' ? 'You have used all your Premium Poll Votes for today.' : feature === 'cr' ? 'You have used all your Premium Channel Reacts for today.' : 'Your Premium uses for today are finished.') + '</div>' +
       '<div class="card" style="margin-bottom:14px;font-size:13.5px;line-height:1.5"><b>Refill</b> makes your daily Channel Reacts and Poll Votes free again, for today.</div>' +
-      '<button class="btn gold block tap" data-rf>' + ic('refresh') + ' Refill usage' + (price ? ' — ₦' + price.toLocaleString() : '') + '</button>' +
+      '<button class="btn gold block tap" data-rf>' + ic('refresh') + ' Refill usage' + (price ? ' — KSh ' + price.toLocaleString() : '') + '</button>' +
       '<button class="btn alt block tap" data-rf-flw hidden style="margin-top:10px">🌍 Pay with Flutterwave (card, transfer, USSD …)</button>' +
       (feature ? '<button class="btn alt block tap" style="margin-top:10px" data-coin><span class="coin">KM</span> ' + (coins >= 1 ? 'Use coins instead (you have ' + coins + ')' : 'No coins — buy coins') + '</button>' : '') +
       '<div class="note" style="text-align:center">Or wait: your Premium uses come back by themselves at midnight UTC.</div>' });
     var ngOpt = null;
     var rfGo = function (b, provider, method) {
-      if (provider === 'flutterwave' && method === undefined) { KM.payAsk(ngOpt || { flwMethods: [] }, 'flutterwave', price ? '₦' + price.toLocaleString() : '').then(function (a) { if (a) rfGo(b, 'flutterwave', a.method || ''); }); return; }
+      if (provider === 'flutterwave' && method === undefined) { KM.payAsk(ngOpt || { flwMethods: [] }, 'flutterwave', price ? 'KSh ' + price.toLocaleString() : '').then(function (a) { if (a) rfGo(b, 'flutterwave', a.method || ''); }); return; }
       b.classList.add('busy');
       KM.api('/api/premium/refill/initiate', { method: 'POST', body: { app: true, provider: provider, method: method || undefined } }).then(function (r) { var d = r.d || {}; if (d.checkoutUrl) { location.href = d.checkoutUrl; return; } b.classList.remove('busy'); KM.toast(d.error || 'Could not start the payment', d.comingSoon || d.paymentsOff ? '' : 'er'); });
     };
@@ -253,7 +253,7 @@
     var f = KM.frame(scr, { bar: 'push', title: 'Premium', sub: 'Everything Premium unlocks', icon: 'crown', ia: '#ffe9a3', ib: '#d99a00' }), b = f.body;
     var u = KM.user, isP = !!(u && u.isPremium);
     b.innerHTML = '<div class="card" style="text-align:center;background:linear-gradient(160deg,#2b1c05,#12100a);border-color:rgba(245,180,23,.4);color:#fff"><div class="pm-crown">' + ic('crown') + '</div><div class="h1" style="font-size:24px;margin-top:10px">' + (isP ? 'You are Premium' : 'Go Premium') + '</div><div class="sub" style="margin-top:6px">' + (isP ? 'Thank you! Here is everything you get.' : 'Skip every wait and make your bot truly yours.') + '</div>' +
-      '<button class="btn gold block tap" style="margin-top:16px" data-pp>' + ic('crown') + (isP ? ' View my Premium' : ' Get Premium — ₦1,500/month') + '</button></div>' +
+      '<button class="btn gold block tap" style="margin-top:16px" data-pp>' + ic('crown') + (isP ? ' View my Premium' : ' Get Premium — KSh 250/month') + '</button></div>' +
       '<div class="sec"><h3>What you get</h3></div><div class="grp">' + PERKS.map(perkRow).join('') + '</div>' + KM.adCard();
     $('[data-pp]', b).onclick = function () { if (isP) KM.openPremium(); else KM.openPremPay(); };
     KM.mountAds(scr); return {};

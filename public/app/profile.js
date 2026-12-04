@@ -24,7 +24,7 @@
         (live ? '' : '<div class="card" style="border-color:rgba(245,180,23,.35);margin-bottom:12px;font-size:13px;color:#fbbf24;text-align:center">' + (off ? 'Payments are turned off right now. Please check back later.' : 'Payments are coming soon.') + '</div>') +
         '<button class="btn gold block tap" data-pay disabled>' + ic('lock') + ' Pay securely</button>';
       var cty = $('[data-cty]', box), pay = $('[data-pay]', box), cust = $('[data-custom]', box); cty.value = def;
-      var opt = function () { return opts.filter(function (o) { return o.id === cty.value; })[0] || { symbol: '₦', currency: 'NGN', month: 1, base: 1 }; };
+      var opt = function () { return opts.filter(function (o) { return o.id === cty.value; })[0] || { symbol: 'KSh ', currency: 'NGN', month: 1, base: 1 }; };
       var price = function (naira, o) { return KM.payPrice(naira, o); };
       var prov = KM.provWire(box, opt);
       function paint() {
@@ -267,6 +267,21 @@
     };
   }
 
+  function profilePhotoBlob(file) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image(), url = URL.createObjectURL(file);
+      img.onload = function () {
+        URL.revokeObjectURL(url);
+        var max = 1200, scale = Math.min(1, max / Math.max(img.width, img.height));
+        var c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.width * scale)); c.height = Math.max(1, Math.round(img.height * scale));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        c.toBlob(function (blob) { blob ? resolve(blob) : reject(new Error('Could not compress image')); }, 'image/jpeg', 0.82);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Could not read image')); };
+      img.src = url;
+    });
+  }
+
   /* ───── cover photo: crop to a wide banner, upload / remove (same API as the site) ───── */
   function coverBlob(file) {
     return new Promise(function (resolve, reject) {
@@ -391,7 +406,7 @@
       on('[data-logout]', function () { KM.confirm({ title: 'Log out?', text: 'You can sign back in any time.', ok: 'Log out' }).then(function (y) { if (y) KM.logout(); }); });
       $$('[data-fl]', body).forEach(function (e) { e.onclick = function () { followList(u.username, e.dataset.fl); }; });
       numberCard($('[data-num]', body)); wireTheme();
-      var ph = $('[data-photo]', body); if (ph) ph.onchange = function () { if (!ph.files[0]) return; KM.toast('Uploading photo…'); var fd = new FormData(); fd.append('photo', ph.files[0]); KM.api('/api/profile/photo', { method: 'POST', body: fd, timeout: 60000 }).then(function (r) { if (r.d.success) { u.photo = r.d.photo; KM.setUser(u); KM.toast('Photo updated!', 'ok'); } else KM.toast(r.d.error || 'Upload failed', 'er'); }); };
+      var ph = $('[data-photo]', body); if (ph) ph.onchange = function () { var file = ph.files && ph.files[0]; ph.value = ''; if (!file) return; KM.toast('Preparing photo…'); profilePhotoBlob(file).then(function (blob) { var fd = new FormData(); fd.append('photo', blob, 'profile.jpg'); return KM.api('/api/profile/photo', { method: 'POST', body: fd, timeout: 60000 }); }).then(function (r) { if (r.d.success) { u.photo = r.d.photo; u.avatar = r.d.avatar || r.d.photo; KM.setUser(u); KM.toast('Photo updated!', 'ok'); } else KM.toast(r.d.error || 'Upload failed', 'er'); }).catch(function () { KM.toast('Could not upload that picture. Try a JPG or PNG.', 'er'); }); };
       $$('[data-ac]', body).forEach(function (b) { b.onclick = function () { var k = b.dataset.ac; if ((k === 'gold' || k === 'aurora') && !u.isPremium) return KM.openPremium();
         KM.ls.set('eh_accent', k); u.accentColor = k; KM.setUser(u); KM.api('/api/profile/accent', { method: 'POST', body: { accentColor: k } }).then(function (r) { if (!r.d.success) KM.toast(r.d.error || 'Failed to save colour', 'er'); }); }; });
       $$('[data-pv]', body).forEach(function (c) { c.onchange = function () { var key = c.dataset.pv; KM.swSave(c, 'pv:' + key, function (v) { var o = {}; o[key] = v; return KM.api('/api/profile/privacy', { method: 'POST', body: o }).then(function (r) { if (!r.d || !r.d.success) throw new Error((r.d && r.d.error) || 'Failed'); u[key] = v; KM.setUser(u); }); }, function (v) { return v ? 'Hidden' : 'Visible to everyone'; }); }; });
