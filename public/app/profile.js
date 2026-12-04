@@ -24,7 +24,7 @@
         (live ? '' : '<div class="card" style="border-color:rgba(245,180,23,.35);margin-bottom:12px;font-size:13px;color:#fbbf24;text-align:center">' + (off ? 'Payments are turned off right now. Please check back later.' : 'Payments are coming soon.') + '</div>') +
         '<button class="btn gold block tap" data-pay disabled>' + ic('lock') + ' Pay securely</button>';
       var cty = $('[data-cty]', box), pay = $('[data-pay]', box), cust = $('[data-custom]', box); cty.value = def;
-      var opt = function () { return opts.filter(function (o) { return o.id === cty.value; })[0] || { symbol: 'KSh ', currency: 'NGN', month: 1, base: 1 }; };
+      var opt = function () { return opts.filter(function (o) { return o.id === cty.value; })[0] || { symbol: 'KSh ', currency: 'KES', month: 1, base: 1 }; };
       var price = function (naira, o) { return KM.payPrice(naira, o); };
       var prov = KM.provWire(box, opt);
       function paint() {

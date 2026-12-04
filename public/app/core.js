@@ -273,7 +273,7 @@
       'Africa/Kampala': 'UG', 'Africa/Kigali': 'RW', 'Africa/Lusaka': 'ZM', 'Africa/Johannesburg': 'ZA', 'Europe/London': 'GB' }[tz];
     return m || (/^Europe\//.test(tz) ? 'EU' : /^(America|Asia|Australia|Pacific)\//.test(tz) ? 'US' : 'XX');
   };
-  KM.payPrice = function (naira, o) { if (!o || o.currency === 'NGN') return naira; var v = naira * o.month / o.base; return /^(USD|GBP|EUR)$/.test(o.currency) ? Math.max(1, Math.ceil(v * 100) / 100) : Math.ceil(v); };   /* 1 is the smallest £/$/€ Flutterwave takes */
+  KM.payPrice = function (naira, o) { if (!o || o.currency === 'KES' || o.currency === 'NGN') return naira; var v = naira * o.month / o.base; return /^(USD|GBP|EUR)$/.test(o.currency) ? Math.max(1, Math.ceil(v * 100) / 100) : Math.ceil(v); };   /* 1 is the smallest £/$/€ Flutterwave takes */
   var PROV_NAME = { korapay: 'Korapay', flutterwave: 'Flutterwave', applepay: 'Apple Pay', googlepay: 'Google Pay' };
   /* Apple Pay only opens on an iPhone / iPad / Mac (Safari) */
   KM.isApple = function () { return /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent || '') || !!window.ApplePaySession; };
@@ -304,7 +304,7 @@
       $$('[data-p]', row).forEach(function (b) { b.hidden = list.indexOf(b.dataset.p) < 0; b.classList.toggle('on', b.dataset.p === st.p); });
       $('[data-prov]', row).hidden = list.indexOf('korapay') < 0 && list.indexOf('flutterwave') < 0;
       $('[data-prov2]', row).hidden = list.indexOf('applepay') < 0 && list.indexOf('googlepay') < 0;
-      $('[data-provnote]', row).textContent = st.p === 'flutterwave' ? 'Card and the other ways Flutterwave has for your country — tap "Change payment method" there to switch.' : st.p === 'applepay' ? 'Pay with Apple Pay (handled by Flutterwave).' : st.p === 'googlepay' ? 'Pay with Google Pay (handled by Flutterwave).' : 'Card, bank transfer and mobile money — best for Nigeria and Africa.';
+      $('[data-provnote]', row).textContent = st.p === 'flutterwave' ? 'Card and the other ways Flutterwave has for your country — tap "Change payment method" there to switch.' : st.p === 'applepay' ? 'Pay with Apple Pay (handled by Flutterwave).' : st.p === 'googlepay' ? 'Pay with Google Pay (handled by Flutterwave).' : 'Card, bank transfer and mobile money are available where supported.';
       var pb = $('[data-paytxt]', box) || $('[data-pay]', box); if (pb && pb.dataset.provtxt !== st.p && st.p) { pb.dataset.provtxt = st.p; var nm = PROV_NAME[st.p]; if (pb.hasAttribute('data-paytxt')) { /* the Premium sheet sets its own words */ } else pb.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Pay with ' + nm; }
     }
     if (row) $$('[data-p]', row).forEach(function (b) { b.onclick = function () { st.p = b.dataset.p; st.tapped = true; paint(); if (onChange) onChange(); }; });
