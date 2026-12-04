@@ -91,19 +91,25 @@
       s += '<path d="' + nd + '" stroke="#5cd08a" stroke-width="1.2" stroke-linecap="round" opacity=".35" fill="none"/>';
       s += '<path d="M' + (cx - half + 4) + ' ' + (bot + 1) + ' Q' + cx + ' ' + (bot + 10) + ' ' + (cx + half - 4) + ' ' + (bot + 1) + '" stroke="#f8fafc" stroke-width="3.2" fill="none" stroke-linecap="round" opacity=".7"/>';
     });
-    // a string of lights draped round the tree (dark wire, glowing bulbs)
-    var swags = [[cx - 30, 56, cx + 30, 46], [cx - 48, 96, cx + 48, 84], [cx - 64, 138, cx + 64, 124], [cx - 80, 180, cx + 80, 166], [cx - 94, 222, cx + 94, 208]];
-    var lc = ['#fde047', '#f87171', '#60a5fa', '#f472b6', '#a3e635', '#fff'], li = 0;
-    swags.forEach(function (w) {
-      var mx = (w[0] + w[2]) / 2, my = Math.max(w[1], w[3]) + 14;
-      s += '<path d="M' + w[0] + ' ' + w[1] + ' Q' + mx + ' ' + my + ' ' + w[2] + ' ' + w[3] + '" stroke="#14532d" stroke-width="1" fill="none" opacity=".8"/>';
-      for (var q = 1; q < 6; q++) {
-        var t = q / 6, x = (1 - t) * (1 - t) * w[0] + 2 * (1 - t) * t * mx + t * t * w[2], y = (1 - t) * (1 - t) * w[1] + 2 * (1 - t) * t * my + t * t * w[3];
-        var c = lc[li++ % lc.length], d = (li * 0.37 % 1.8).toFixed(2);
-        s += '<circle cx="' + f(x) + '" cy="' + f(y + 2) + '" r="5" fill="' + c + '" opacity=".28"><animate attributeName="opacity" values=".08;.5;.08" dur="1.8s" begin="-' + d + 's" repeatCount="indefinite"/></circle>' +
-          '<ellipse cx="' + f(x) + '" cy="' + f(y + 2) + '" rx="1.9" ry="2.6" fill="' + c + '"><animate attributeName="opacity" values=".55;1;.55" dur="1.8s" begin="-' + d + 's" repeatCount="indefinite"/></ellipse>';
-      }
-    });
+    // One continuous snake-shaped light string winds from the tree top to the bottom.
+    var snake = [
+      [cx, 38], [cx-24, 48], [cx-37, 61], [cx-20, 72], [cx+15, 82], [cx+39, 94],
+      [cx+24, 106], [cx-10, 116], [cx-48, 130], [cx-54, 143], [cx-24, 154], [cx+20, 165],
+      [cx+57, 178], [cx+60, 190], [cx+27, 202], [cx-18, 213], [cx-67, 226], [cx-78, 238]
+    ];
+    var snakePath = 'M' + snake[0][0] + ' ' + snake[0][1];
+    for (var si = 1; si < snake.length; si++) {
+      var prev = snake[si - 1], cur = snake[si], midx = (prev[0] + cur[0]) / 2, midy = (prev[1] + cur[1]) / 2;
+      snakePath += ' Q' + prev[0] + ' ' + cur[1] + ' ' + midx + ' ' + midy;
+    }
+    snakePath += ' T' + snake[snake.length - 1][0] + ' ' + snake[snake.length - 1][1];
+    s += '<path d="' + snakePath + '" stroke="#103f25" stroke-width="2.2" fill="none" opacity=".95" stroke-linecap="round"/>';
+    var lc = ['#fde047', '#f87171', '#60a5fa', '#f472b6', '#a3e635', '#fff'];
+    for (var li = 0; li < snake.length; li++) {
+      var x = snake[li][0], y = snake[li][1], c = lc[li % lc.length], d = (li * .19 % 2).toFixed(2);
+      s += '<circle cx="' + f(x) + '" cy="' + f(y) + '" r="6.2" fill="' + c + '" opacity=".3"><animate attributeName="opacity" values=".08;.55;.08" dur="1.7s" begin="-' + d + 's" repeatCount="indefinite"/></circle>' +
+        '<circle cx="' + f(x) + '" cy="' + f(y) + '" r="2.8" fill="' + c + '"><animate attributeName="opacity" values=".55;1;.55" dur="1.7s" begin="-' + d + 's" repeatCount="indefinite"/></circle>';
+    }
     // glossy baubles with little gold caps
     [[cx - 14, 74], [cx + 18, 66], [cx + 2, 104], [cx - 30, 116], [cx + 34, 110], [cx - 8, 150], [cx + 26, 150], [cx - 46, 158], [cx + 54, 160], [cx + 6, 192], [cx - 30, 196], [cx + 42, 196], [cx - 64, 206], [cx + 72, 210], [cx - 12, 232], [cx + 26, 232]].forEach(function (p, i) {
       var r = i % 3 ? 6.5 : 7.5;
