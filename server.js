@@ -1734,7 +1734,7 @@ function adminDbFileStats() {
 function adminDbConfiguredUri(store) {
   if (store === 'chat') return process.env.CHAT_MONGODB_URI || '';
   if (store === 'new') return process.env.SESSIONS_MONGODB_URI || '';
-  const m = /^new([2-30])$/.exec(store);
+  const m = /^new([2-9]|[12][0-9]|30)$/.exec(store);
   if (m) return process.env['SESSIONS_MONGODB_URI_' + m[1]] || '';
   return '';
 }
@@ -1771,7 +1771,7 @@ app.get('/api/admin/db/overview', requireUser, adminOnly, (req, res) => {
       bots: { count: Array.isArray(botRecords) ? botRecords.length : 0, lastSaveAt: st.lastSaveAt },
       databases: [], storage: 'local-json', files: st.files });
   }
-  if (!/^new([2-30])?$/.test(store)) return res.status(400).json({ success: false, error: 'Unknown database store.' });
+  if (!/^new([2-9]|[12][0-9]|30)?$/.test(store)) return res.status(400).json({ success: false, error: 'Unknown database store.' });
   const uri = adminDbConfiguredUri(store);
   if (!uri) return res.json({ success: true, configured: false, connected: false, name: store });
   return res.json({ success: true, configured: true, connected: false, name: store,
@@ -1838,38 +1838,13 @@ app.get('/api/admin/servers/list', requireUser, adminOnly, handleServerList);
 app.get('/admin/servers/list', requireUser, adminOnly, handleServerList);
 app.get('/api/admin/servers', requireUser, adminOnly, handleServerList);
 app.get('/api/admin/servers/alerts', requireUser, adminOnly, (req, res) => res.json({ success: true, problems: [], overLimit: [] }));
-
-// Admin dashboard data used by the current KING MD V4 frontend.
-app.get('/api/admin/dashboard', requireUser, adminOnly, async (req, res) => {
-  try {
-    const stats = await calcStatsLive();
-    const now = new Date();
-    const day = now.toISOString().slice(0, 10);
-    const bots = Array.isArray(botRecords) ? botRecords : [];
-    const onlineCount = bots.filter(b => String(b.state || '').toLowerCase() === 'online').length;
-    const today = { revenue: 0, payments: 0, failedPayments: 0, signups: 0,
-      reactions: 0, reactReq: 0, votes: 0, voteReq: 0,
-      deployed: bots.filter(b => String(b.createdAt || '').slice(0, 10) === day).length,
-      reports: 0 };
-    const series = Array.from({ length: 14 }, (_, i) => {
-      const d = new Date(now); d.setDate(d.getDate() - (13 - i));
-      return { day: d.toISOString().slice(5, 10), revenue: 0, signups: 0, deployed: 0 };
-    });
-    return res.json({ success: true, day, today, total: { bots: bots.length,
-      users: Array.isArray(users) ? users.length : 0, premiumSoon: 0 },
-      online: { bots: onlineCount }, app: stats, series });
-  } catch (e) {
-    return res.status(500).json({ success: false, error: 'Could not build admin dashboard data.' });
-  }
-});
-
-// The UI polls this job endpoint even when no account-transfer job is active.
-app.get('/api/admin/servers/move-account/status', requireUser, adminOnly, (req, res) => {
-  res.json({ success: true, running: false, total: 0, moved: 0, failed: 0,
-    current: '', finishedAt: null, state: 'idle',
-    notice: 'No server-account transfer is currently running.' });
-});
-
+// Status polling endpoint for the server-account move screen. An idle response is
+// returned until a transfer job is started; this avoids a missing-route error.
+const moveAccountStatus = (req, res) => res.json({ success: true, running: false,
+  total: 0, moved: 0, failed: 0, current: '', finishedAt: null, state: 'idle',
+  notice: 'No server-account transfer is currently running.' });
+app.get('/api/admin/servers/move-account/status', requireUser, adminOnly, moveAccountStatus);
+app.get('/admin/servers/move-account/status', requireUser, adminOnly, moveAccountStatus);
 
 function handleAddServer(req, res) {
   const body = req.body || {};
@@ -2952,7 +2927,7 @@ app.get('/api/v12/announcements', requireUser, (req,res) => {
   const posts=v12Data.posts.filter(p=>!p.deletedAt).map(p=>v12PostView(p,req.account));
   res.json({success:true,posts});
 });
-app.post('/api/v12/announcements', requireUser, adminOnly, (req,res) => {
+app.post('/api/v12/announcements', requireUser, requireReportAdmin, (req,res) => {
   const b=req.body||{}, text=String(b.text||'').trim().slice(0,5000), photo=String(b.photo||'');
   if(!text && !photo) return res.status(400).json({success:false,error:'Add announcement text or a photo.'});
   if(photo && (photo.length>4_000_000 || !/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(photo))) return res.status(400).json({success:false,error:'Use an image smaller than 3 MB.'});
@@ -2960,7 +2935,7 @@ app.post('/api/v12/announcements', requireUser, adminOnly, (req,res) => {
   v12Data.posts.unshift(p); v12Data.posts=v12Data.posts.slice(0,300); saveV12();
   res.json({success:true,post:v12PostView(p,req.account)});
 });
-app.put('/api/v12/announcements/:id', requireUser, adminOnly, (req,res) => {
+app.put('/api/v12/announcements/:id', requireUser, requireReportAdmin, (req,res) => {
   const p=v12Data.posts.find(x=>x.id===req.params.id && !x.deletedAt);
   if(!p) return res.status(404).json({success:false,error:'Announcement not found.'});
   const b=req.body||{}, text=String(b.text==null?p.text:b.text).trim().slice(0,5000), photo=String(b.photo==null?p.photo:b.photo);
@@ -2968,7 +2943,7 @@ app.put('/api/v12/announcements/:id', requireUser, adminOnly, (req,res) => {
   if(photo && (photo.length>4_000_000 || !/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(photo))) return res.status(400).json({success:false,error:'Use an image smaller than 3 MB.'});
   p.text=text;p.photo=photo;p.editedAt=new Date().toISOString();saveV12();res.json({success:true,post:v12PostView(p,req.account)});
 });
-app.delete('/api/v12/announcements/:id', requireUser, adminOnly, (req,res) => {
+app.delete('/api/v12/announcements/:id', requireUser, requireReportAdmin, (req,res) => {
   const before=v12Data.posts.length;v12Data.posts=v12Data.posts.filter(p=>p.id!==req.params.id);
   if(before===v12Data.posts.length)return res.status(404).json({success:false,error:'Announcement not found.'});
   saveV12();res.json({success:true});
