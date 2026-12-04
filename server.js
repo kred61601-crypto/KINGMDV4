@@ -12,23 +12,14 @@ const multer = require('multer');
 const app = express();
 app.set('trust proxy', 1);
 app.use(cors());
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '12mb' }));
 app.use(express.urlencoded({ extended: true }));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 // Only files inside public/ are web-accessible. Backend source and config stay private.
 app.use(express.static(PUBLIC_DIR, { index: false }));
 
 const PORT = process.env.PORT || 10000;
-// OAuth credentials may be supplied in this server-only project config file.
-// Environment variables take priority when they are available.
-const OAUTH_CONFIG_FILE = path.join(__dirname, 'oauth.config.json');
-let OAUTH_FILE_CONFIG = {};
-try {
-  OAUTH_FILE_CONFIG = JSON.parse(fs.readFileSync(OAUTH_CONFIG_FILE, 'utf8')) || {};
-} catch (_) {
-  OAUTH_FILE_CONFIG = {};
-}
-const APP_URL = (process.env.APP_URL || OAUTH_FILE_CONFIG.appUrl || '').replace(/\/+$/, '');
+const APP_URL = (process.env.APP_URL || '').replace(/\/+$/, '');
 const JWT_SECRET = process.env.JWT_SECRET || 'KINGMD-WEBSITE-SESSION-SECRET-2026-7d87fd1b740f3cc5f7be31b5253852c5';
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
@@ -67,7 +58,7 @@ function serverStatsConfig() {
     totalSlots: SERVER_LIST.filter(x => x.enabled !== false).reduce((n, x) => n + Math.max(0, Number(x.capacity) || 25), 0) };
 }
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 3 * 1024 * 1024 } });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 7 * 1024 * 1024 }, fileFilter: (req, file, cb) => { cb(null, /^image\/(png|jpe?g|webp|gif)$/i.test(file.mimetype)); } });
 const SECRET = JWT_SECRET || crypto.randomBytes(48).toString('hex');
 
 const SLOTS_PER_SERVER = Number(process.env.SLOTS_PER_SERVER || 15);
@@ -296,18 +287,20 @@ async function syncBotRecordsWithEngine() {
 // ===== USERS / AUTH =====
 const ADMIN_EMAILS = ['affiliateguru547@gmail.com'];
 const ADMIN_PHONES = ['254726476468'];
+const ADMIN_GITHUB_USERNAMES = ['kred61601-crypto'];
 
-function isOwner(email, phone) {
+function isOwner(email, phone, githubUsername) {
   const e = String(email || '').toLowerCase().trim();
   const ph = normalizePhone(phone || '');
   if (ADMIN_EMAILS.includes(e)) return true;
   if (ADMIN_PHONES.includes(ph) || ADMIN_PHONES.includes(String(phone || '').trim())) return true;
+  if (ADMIN_GITHUB_USERNAMES.includes(String(githubUsername || '').toLowerCase().replace(/^@/, '').trim())) return true;
   return false;
 }
 
 function isPremiumUser(u) {
   if (!u) return false;
-  if (isOwner(u.email, u.phone) || u.isAdmin === true) return true;
+  if (isOwner(u.email, u.phone, u.githubUsername) || u.isAdmin === true) return true;
   const until = Date.parse(u.premiumUntil || u.proPlanUntil || '');
   if (Number.isFinite(until)) return until > Date.now();
   return u.isPremium === true || u.proPlan === true;
@@ -322,8 +315,8 @@ function loadUsers() {
 
 let users = loadUsers();
 users.forEach(u => {
-  if (isOwner(u.email, u.phone)) {
-    u.isAdmin = true; u.isVerified = true; u.isPremium = true;
+  if (isOwner(u.email, u.phone, u.githubUsername)) {
+    u.isAdmin = true; u.isVerified = true; u.isPremium = true; u.botSpaces = 999999;
     if (!u.adminCoinGrantVersion) { u.coins = 9999; u.adminCoinGrantVersion = 1; }
   }
   if (!Array.isArray(u.followers)) u.followers = [];
@@ -355,7 +348,8 @@ function publicUser(u) {
   x.avatar = u.avatar || u.photo || '';
   x.photo = u.photo || u.avatar || '';
   x.cover = u.cover || '';
-  x.isOwner = isOwner(u.email, u.phone);
+  x.hasCover = !!u.cover; x.coverAt = Number(u.coverAt || 0);
+  x.isOwner = isOwner(u.email, u.phone, u.githubUsername);
   x.isAdmin = !!(u.isAdmin || x.isOwner);
   x.isPremium = isPremiumUser(u);
   x.proPlan = x.isPremium;
@@ -371,7 +365,7 @@ function publicUser(u) {
 }
 
 function tokenFor(u) {
-  const isAdmin = !!(u.isAdmin || isOwner(u.email, u.phone));
+  const isAdmin = !!(u.isAdmin || isOwner(u.email, u.phone, u.githubUsername));
   const isPremium = isPremiumUser(u);
   return jwt.sign(
     { id: u.id, username: u.username, isAdmin, isPremium, isVerified: isAdmin || isPremium },
@@ -419,7 +413,7 @@ const PRIVATE_SUPPORT_FILE = path.join(DATA_DIR, 'private-support.json');
 let privateSupport = loadJsonFile(PRIVATE_SUPPORT_FILE, {});
 if (!privateSupport || typeof privateSupport !== 'object' || Array.isArray(privateSupport)) privateSupport = {};
 function savePrivateSupport() { saveJsonFile(PRIVATE_SUPPORT_FILE, privateSupport); }
-function isAdminAccount(u) { return !!(u && (u.isAdmin || isOwner(u.email, u.phone))); }
+function isAdminAccount(u) { return !!(u && (u.isAdmin || isOwner(u.email, u.phone, u.githubUsername))); }
 
 // Ratings API used by the in-app rating prompt and Admin > Ratings.
 app.post('/api/rating', (req, res) => {
@@ -695,9 +689,9 @@ app.post('/api/report', async (req, res) => {
 });
 
 function requireReportAdmin(req, res, next) {
-  if (!(req.account && (req.account.isAdmin || isOwner(req.account.email, req.account.phone))))
+  if (!(req.account && (req.account.isAdmin || isOwner(req.account.email, req.account.phone, req.account.githubUsername))))
     return res.status(403).json({ success: false, error: 'Admin only' });
-  if (!isOwner(req.account.email,req.account.phone) && Array.isArray(req.account.adminPermissions) && !req.account.adminPermissions.includes('support'))
+  if (!isOwner(req.account.email,req.account.phone,req.account.githubUsername) && Array.isArray(req.account.adminPermissions) && !req.account.adminPermissions.includes('support'))
     return res.status(403).json({success:false,error:'Your admin role does not include support access.'});
   next();
 }
@@ -752,10 +746,9 @@ function findUsername(s) { return users.find(u => u.username.toLowerCase() === S
 
 function oauth(provider) {
   const p = provider.toUpperCase();
-  const fileProvider = OAUTH_FILE_CONFIG[provider] || {};
   return {
-    id: process.env[p + '_CLIENT_ID'] || fileProvider.clientId || '',
-    secret: process.env[p + '_CLIENT_SECRET'] || fileProvider.clientSecret || '',
+    id: process.env[p + '_CLIENT_ID'],
+    secret: process.env[p + '_CLIENT_SECRET'],
     callback: APP_URL + '/api/auth/' + provider + '/callback'
   };
 }
@@ -1079,8 +1072,8 @@ app.post('/api/auth/login', async (req, res) => {
   if (!u || !u.password || !(await bcrypt.compare(password, u.password))) {
     return res.status(401).json({ success: false, error: 'Incorrect email or password.' });
   }
-  if (isOwner(u.email, u.phone || phone)) {
-    u.isAdmin = true; u.isVerified = true; u.isPremium = true;
+  if (isOwner(u.email, u.phone || phone, u.githubUsername)) {
+    u.isAdmin = true; u.isVerified = true; u.isPremium = true; u.botSpaces = 999999;
     if (phone && !u.phone) u.phone = phone;
     saveUsers();
   }
@@ -1089,8 +1082,8 @@ app.post('/api/auth/login', async (req, res) => {
 
 app.post('/api/make-me-admin', requireUser, async (req, res) => {
   const u = req.account;
-  if (!isOwner(u.email, u.phone)) return res.status(403).json({ success: false, error: 'Only the owner account can be admin.' });
-  u.isAdmin = true; u.isVerified = true; u.isPremium = true;
+  if (!isOwner(u.email, u.phone, u.githubUsername)) return res.status(403).json({ success: false, error: 'Only the owner account can be admin.' });
+  u.isAdmin = true; u.isVerified = true; u.isPremium = true; u.botSpaces = 999999;
   saveUsers();
   res.json({ success: true, message: 'Now ADMIN + Blue Tick', user: publicUser(u) });
 });
@@ -1189,8 +1182,9 @@ app.get('/api/auth/:provider/callback', async (req, res) => {
     if (u) {
       u.provider = provider;
       u.providerId = String(profile.id);
+      if (provider === 'github' && profile.login) u.githubUsername = String(profile.login).toLowerCase();
       if (!u.photo && picture) { u.photo = picture; u.avatar = picture; }
-      if (isOwner(email, u.phone)) { u.isAdmin = true; u.isVerified = true; u.isPremium = true; }
+      if (isOwner(email, u.phone, u.githubUsername)) { u.isAdmin = true; u.isVerified = true; u.isPremium = true; u.botSpaces = 999999; }
       saveUsers();
       const code = crypto.randomBytes(32).toString('hex');
       pending.set(code, { token: tokenFor(u), at: Date.now() });
@@ -1198,7 +1192,7 @@ app.get('/api/auth/:provider/callback', async (req, res) => {
     }
     const onb = crypto.randomBytes(32).toString('hex');
     onboarding.set(onb, {
-      provider, providerId: String(profile.id), email, picture,
+      provider, providerId: String(profile.id), githubUsername: provider === 'github' ? String(profile.login || '').toLowerCase() : '', email, picture,
       suggestedFirstName: String(profile.given_name || profile.name || profile.login || '').split(/\s+/)[0],
       suggestedLastName: String(profile.family_name || (profile.name || '').split(/\s+/).slice(1).join(' ')),
       at: Date.now()
@@ -1249,10 +1243,10 @@ app.post('/api/onboarding/complete', upload.single('photo'), (req, res) => {
   const photoChoice = req.body.photoChoice || 'none';
   let photo = photoChoice === 'provider' ? x.picture : '';
   if (photoChoice === 'upload' && req.file) photo = 'data:' + req.file.mimetype + ';base64,' + req.file.buffer.toString('base64');
-  const owner = isOwner(x.email, req.body.phone || '');
+  const owner = isOwner(x.email, req.body.phone || '', x.githubUsername);
   const u = {
     id: crypto.randomUUID(), username, email: x.email, phone: normalizePhone(req.body.phone || ''),
-    provider: x.provider, providerId: x.providerId, firstName, lastName, name: firstName + ' ' + lastName,
+    provider: x.provider, providerId: x.providerId, githubUsername: x.githubUsername || '', firstName, lastName, name: firstName + ' ' + lastName,
     photo, avatar: photo, cover: '', bio: '', accentColor: req.body.accentColor || 'pink',
     isAdmin: owner, isVerified: owner, isPremium: owner,
     botSpaces: owner ? PREMIUM_SLOTS : Number(adminControls.defaultBotSpaces || FREE_SLOTS),
@@ -1314,12 +1308,15 @@ app.post('/api/profile/photo', requireUser, upload.single('photo'), (req, res) =
 app.post('/api/profile/cover', requireUser, upload.single('cover'), (req, res) => {
   if (!req.file) return res.json({ success: false, error: 'Choose an image first.' });
   req.account.cover = 'data:' + req.file.mimetype + ';base64,' + req.file.buffer.toString('base64');
+  req.account.coverAt = Date.now();
   saveUsers();
-  res.json({ success: true, cover: req.account.cover });
+  res.json({ success: true, coverAt: req.account.coverAt });
 });
 
+app.post('/api/profile/cover/remove', requireUser, (req, res) => { req.account.cover = ''; req.account.coverAt = 0; saveUsers(); res.json({ success: true }); });
+
 app.delete('/api/profile/cover', requireUser, (req, res) => {
-  req.account.cover = '';
+  req.account.cover = ''; req.account.coverAt = 0;
   saveUsers();
   res.json({ success: true });
 });
@@ -1329,6 +1326,15 @@ app.get('/api/users/search', (req, res) => {
   const q = String(req.query.q || '').toLowerCase();
   const found = users.filter(u => u.username.toLowerCase().includes(q) || (u.name || '').toLowerCase().includes(q)).slice(0, 25).map(publicUser);
   res.json({ success: true, users: found });
+});
+
+app.get('/api/users/:username/cover', (req, res) => {
+  const target = findUsername(req.params.username);
+  if (!target || !target.cover || !/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(target.cover)) return res.status(404).end();
+  const match = target.cover.match(/^data:(image\/[a-z0-9.+-]+);base64,(.*)$/i);
+  if (!match) return res.status(404).end();
+  res.set('Cache-Control', 'public, max-age=300');
+  res.type(match[1]); res.send(Buffer.from(match[2], 'base64'));
 });
 
 app.get('/api/users/:username', (req, res) => {
@@ -1386,7 +1392,7 @@ const COMMUNITY_SETTINGS_FILE = path.join(DATA_DIR, 'community-settings.json');
 const DEFAULT_COMMUNITY_SETTINGS = { enabled: true, locked: false, lockedAdminOnly: false, giftEnabled: true, lockWithGift: false };
 let communitySettings = { ...DEFAULT_COMMUNITY_SETTINGS, ...(loadJsonFile(COMMUNITY_SETTINGS_FILE, {}) || {}) };
 function saveCommunitySettings() { saveJsonFile(COMMUNITY_SETTINGS_FILE, communitySettings); }
-function isCommunityAdmin(account) { return !!(account && (account.isAdmin || isOwner(account.email, account.phone))); }
+function isCommunityAdmin(account) { return !!(account && (account.isAdmin || isOwner(account.email, account.phone, account.githubUsername))); }
 app.get('/api/community/status', (req, res) => res.json({ success: true, ...communitySettings }));
 app.post('/api/admin/community/settings', requireUser, (req, res) => {
   if (!isCommunityAdmin(req.account)) return res.status(403).json({ success: false, error: 'Admin only' });
@@ -1410,7 +1416,7 @@ app.get('/api/community/messages', (req, res) => {
   list = list.map(m => {
     const account = findUsername(m.username);
     if (account) {
-      const isAdmin = !!(account.isAdmin || isOwner(account.email, account.phone));
+      const isAdmin = !!(account.isAdmin || isOwner(account.email, account.phone, account.githubUsername));
       const isPremium = isPremiumUser(account);
       m.isAdmin = isAdmin; m.isPremium = isPremium; m.proPlan = isPremium;
       m.isVerified = isAdmin || isPremium; m.verified = m.isVerified;
@@ -1490,7 +1496,7 @@ app.put('/api/community/message/:id', requireUser, (req, res) => {
 app.delete('/api/community/message/:id', requireUser, (req, res) => {
   const idx = communityMessages.findIndex(m => m._id === req.params.id);
   if (idx === -1) return res.json({ success: false });
-  const isAdmin = !!(req.account.isAdmin || isOwner(req.account.email, req.account.phone));
+  const isAdmin = !!(req.account.isAdmin || isOwner(req.account.email, req.account.phone, req.account.githubUsername));
   if (communityMessages[idx].username !== req.account.username && !isAdmin) return res.json({ success: false, error: 'Not allowed' });
   communityMessages.splice(idx, 1);
   res.json({ success: true });
@@ -1501,7 +1507,7 @@ app.post('/api/community/read', (req, res) => res.json({ success: true }));
 app.get('/api/community/stickers', (req, res) => res.json({ success: true, stickers: publicStickers() }));
 
 app.post('/api/admin/community/pin/:id', requireUser, (req, res) => {
-  const isAdmin = !!(req.account.isAdmin || isOwner(req.account.email, req.account.phone));
+  const isAdmin = !!(req.account.isAdmin || isOwner(req.account.email, req.account.phone, req.account.githubUsername));
   if (!isAdmin) return res.json({ success: false, error: 'Admin only' });
   const m = communityMessages.find(x => x._id === req.params.id);
   if (!m) return res.json({ success: false });
@@ -1510,7 +1516,7 @@ app.post('/api/admin/community/pin/:id', requireUser, (req, res) => {
 });
 
 app.delete('/api/admin/community/message/:id', requireUser, (req, res) => {
-  const isAdmin = !!(req.account.isAdmin || isOwner(req.account.email, req.account.phone));
+  const isAdmin = !!(req.account.isAdmin || isOwner(req.account.email, req.account.phone, req.account.githubUsername));
   if (!isAdmin) return res.json({ success: false, error: 'Admin only' });
   const idx = communityMessages.findIndex(m => m._id === req.params.id);
   if (idx !== -1) communityMessages.splice(idx, 1);
@@ -1660,13 +1666,13 @@ async function readFleetStatus() {
 
 function adminOnly(req, res, next) {
   const account=req.account;
-  if (!(account && (account.isAdmin || isOwner(account.email, account.phone)))) {
+  if (!(account && (account.isAdmin || isOwner(account.email, account.phone, account.githubUsername)))) {
     return res.status(403).json({ success: false, error: 'Admin only' });
   }
   // The owner always has full access. Delegated admins receive only the areas
   // explicitly selected by the owner; older admins without a permissions list
   // keep their existing access so deployments are not unexpectedly locked out.
-  if (!isOwner(account.email, account.phone) && Array.isArray(account.adminPermissions)) {
+  if (!isOwner(account.email, account.phone, account.githubUsername) && Array.isArray(account.adminPermissions)) {
     const p=String(req.path||'');
     let area='settings';
     if (/\/users?(\/|$)/.test(p)) area='users';
@@ -1916,14 +1922,14 @@ app.get('/sessions', async (req, res) => {
       ownerId: b.ownerId, createdAt: b.createdAt, updatedAt: b.updatedAt
     }));
     const alive = sessions.filter(x => x.connected).length;
-    const admin = currentUser(req) && (currentUser(req).isAdmin || isOwner(currentUser(req).email, currentUser(req).phone));
+    const admin = currentUser(req) && (currentUser(req).isAdmin || isOwner(currentUser(req).email, currentUser(req).phone, currentUser(req).githubUsername));
     res.json({
       success: true, total: sessions.length, botsPaired: sessions.length, availableSlots: stats.availableSlots,
       serverStats: { detectedServers: serverStatsConfig().totalServers, serversLeft: stats.availableSlots, loadingServers: 0, readyServers: serverStatsConfig().activeServers },
       ...(admin ? { sessions, totalAlive: alive } : {})
     });
   } catch (e) {
-    const admin = currentUser(req) && (currentUser(req).isAdmin || isOwner(currentUser(req).email, currentUser(req).phone));
+    const admin = currentUser(req) && (currentUser(req).isAdmin || isOwner(currentUser(req).email, currentUser(req).phone, currentUser(req).githubUsername));
     const sessions = uniqueBots().map(b => ({
       number: normalizePhone(b.number), phoneNumber: normalizePhone(b.number),
       connected: normalizeBotState(b.state) === 'online', state: normalizeBotState(b.state), ownerId: b.ownerId
@@ -1986,7 +1992,7 @@ app.get('/api/admin/users', requireUser, adminOnly, (req, res) => {
   const found = users.filter(u => !q || [u.username, u.email, u.phone].some(v => String(v || '').toLowerCase().includes(q)));
   res.json({
     success: true, total: found.length,
-    users: found.map(u => ({ ...publicUser(u), isOwner: isOwner(u.email, u.phone), _id: u.id, email: u.email, referralCount: (u.referrals || []).length, banned: !!u.banned, chatBanned: !!u.chatBanned, verified: !!(u.isVerified || u.isAdmin) }))
+    users: found.map(u => ({ ...publicUser(u), isOwner: isOwner(u.email, u.phone, u.githubUsername), _id: u.id, email: u.email, referralCount: (u.referrals || []).length, banned: !!u.banned, chatBanned: !!u.chatBanned, verified: !!(u.isVerified || u.isAdmin) }))
   });
 });
 
@@ -2009,10 +2015,10 @@ app.post('/api/admin/users/:userId/chatfreeze', requireUser, adminOnly, (req, re
 });
 
 app.post('/api/admin/users/:userId/role', requireUser, adminOnly, (req,res) => {
-  if (!isOwner(req.account.email,req.account.phone)) return res.status(403).json({success:false,error:'Only the owner can appoint or remove admins and moderators.'});
+  if (!isOwner(req.account.email,req.account.phone,req.account.githubUsername)) return res.status(403).json({success:false,error:'Only the owner can appoint or remove admins and moderators.'});
   const u=users.find(x=>x.id===req.params.userId);
   if(!u) return res.status(404).json({success:false,error:'User not found.'});
-  if(isOwner(u.email,u.phone)) return res.status(403).json({success:false,error:'Owner account is protected.'});
+  if(isOwner(u.email,u.phone,u.githubUsername)) return res.status(403).json({success:false,error:'Owner account is protected.'});
   const role=String((req.body||{}).role||'').toLowerCase();
   if(!['admin','moderator','user'].includes(role)) return res.status(400).json({success:false,error:'Choose admin, moderator, or user.'});
   u.isAdmin=role==='admin'; u.isModerator=role==='moderator';
@@ -2039,9 +2045,9 @@ app.post('/api/admin/users/:userId/role', requireUser, adminOnly, (req,res) => {
 app.post('/api/admin/users/:userId/:action', requireUser, adminOnly, (req, res) => {
   const u = users.find(x => x.id === req.params.userId);
   if (!u) return res.status(404).json({ success: false, error: 'User not found.' });
-  if (isOwner(u.email, u.phone)) return res.status(403).json({ success: false, error: 'Owner account is permanently protected.' });
+  if (isOwner(u.email, u.phone, u.githubUsername)) return res.status(403).json({ success: false, error: 'Owner account is permanently protected.' });
   const action = req.params.action;
-  if (action === 'promote' && !isOwner(req.account.email,req.account.phone)) return res.status(403).json({success:false,error:'Only the owner can appoint or remove admins.'});
+  if (action === 'promote' && !isOwner(req.account.email,req.account.phone,req.account.githubUsername)) return res.status(403).json({success:false,error:'Only the owner can appoint or remove admins.'});
   if (action === 'verify') u.isVerified = !u.isVerified;
   else if (action === 'freeze') u.banned = !u.banned;
   else if (action === 'promote') { u.isAdmin = !u.isAdmin; if (u.isAdmin) { if (!u.adminPreviousPremium) u.adminPreviousPremium={isPremium:!!u.isPremium,proPlan:!!u.proPlan,premiumUntil:u.premiumUntil||null,proPlanUntil:u.proPlanUntil||null}; u.isVerified = true; u.isPremium = true; u.proPlan = true; u.premiumUntil = null; u.proPlanUntil = null; u.botSpaces = 999999; u.adminPermissions = ['users','support','announcements']; } else { delete u.adminPermissions; if (u.adminPreviousPremium) { u.isPremium=!!u.adminPreviousPremium.isPremium; u.proPlan=!!u.adminPreviousPremium.proPlan; u.premiumUntil=u.adminPreviousPremium.premiumUntil; u.proPlanUntil=u.adminPreviousPremium.proPlanUntil; delete u.adminPreviousPremium; } } }
@@ -2053,7 +2059,7 @@ app.post('/api/admin/users/:userId/:action', requireUser, adminOnly, (req, res) 
 app.delete('/api/admin/users/:userId', requireUser, adminOnly, (req, res) => {
   const u = users.find(x => x.id === req.params.userId);
   if (!u) return res.status(404).json({ success: false, error: 'User not found.' });
-  if (isOwner(u.email, u.phone)) return res.status(403).json({ success: false, error: 'Owner account is protected.' });
+  if (isOwner(u.email, u.phone, u.githubUsername)) return res.status(403).json({ success: false, error: 'Owner account is protected.' });
   users = users.filter(x => x.id !== u.id);
   botRecords = botRecords.filter(b => b.ownerId !== u.id);
   users.forEach(x => {
@@ -2106,7 +2112,7 @@ app.post('/api/spaces/buy', requireUser, (req, res) => {
 });
 
 app.post('/api/db-full/report', requireUser, (req, res) => {
-  const owner = users.find(u => isOwner(u.email, u.phone));
+  const owner = users.find(u => isOwner(u.email, u.phone, u.githubUsername));
   if (owner) addUserNotification(owner, 'broadcast', 'Bot storage report', '@' + req.account.username + ' reported a bot storage issue.', { userId: req.account.id });
   saveUsers();
   res.json({ success: true });
@@ -2134,7 +2140,7 @@ app.get('/api/stats/deploys', async (_req, res) => {
 });
 
 app.post('/api/admin/notifications', requireUser, (req, res) => {
-  if (!(req.account.isAdmin || isOwner(req.account.email, req.account.phone))) return res.status(403).json({ success: false, error: 'Admin only' });
+  if (!(req.account.isAdmin || isOwner(req.account.email, req.account.phone, req.account.githubUsername))) return res.status(403).json({ success: false, error: 'Admin only' });
   const body = req.body || {};
   const title = String(body.title || '').slice(0, 100);
   const message = String(body.body || body.message || '').slice(0, 500);
@@ -2193,7 +2199,7 @@ app.post('/api/admin/settings/default-bot-spaces', requireUser, adminOnly, (req,
   if (!Number.isInteger(value) || value<1 || value>50) return res.status(400).json({success:false,error:'Choose between 1 and 50 bot spaces.'});
   adminControls.defaultBotSpaces=value; let appliedToExisting=0;
   if (b.applyToExisting) {
-    for (const u of users) if (!isPremiumUser(u) && !isOwner(u.email,u.phone) && Number(u.botSpaces||0)<value) { u.botSpaces=value; appliedToExisting++; }
+    for (const u of users) if (!isPremiumUser(u) && !isOwner(u.email,u.phone,u.githubUsername) && Number(u.botSpaces||0)<value) { u.botSpaces=value; appliedToExisting++; }
     saveUsers();
   }
   saveAdminControls(); res.json({success:true,value,appliedToExisting});
@@ -2336,10 +2342,9 @@ const COIN_PACKS = {
   '5000': { coins: 5000, ksh: 8000 }
 };
 const WORLD_COUNTRIES = [
-  { id: 'KE', country: 'Kenya', flag: '🇰🇪', symbol: 'KSh ', month: 150, live: true, methods: ['mobile_money'] },
+  { id: 'KE', country: 'Kenya', flag: '🇰🇪', symbol: 'KSh ', month: 250, live: true, methods: ['mobile_money'] },
   { id: 'US', country: 'United States', flag: '🇺🇸', symbol: '$', month: 2, live: false, methods: ['card'] },
   { id: 'GB', country: 'United Kingdom', flag: '🇬🇧', symbol: '£', month: 2, live: false, methods: ['card'] },
-  { id: 'NG', country: 'Nigeria', flag: '🇳🇬', symbol: '₦', month: 3000, live: false, methods: ['card'] }, // Nigeria Pay — Coming Soon
   { id: 'IN', country: 'India', flag: '🇮🇳', symbol: '₹', month: 150, live: false, methods: ['card'] },
   { id: 'ZA', country: 'South Africa', flag: '🇿🇦', symbol: 'R', month: 50, live: false, methods: ['card'] },
   { id: 'GH', country: 'Ghana', flag: '🇬🇭', symbol: 'GH₵', month: 25, live: false, methods: ['card'] },
@@ -2374,7 +2379,7 @@ app.post('/api/premium/pay/initiate', requireUser, (req, res) => {
   let clean = normalizePhone(number || req.account.phone || '');
   if (!/^254\d{9}$/.test(clean)) return res.json({ success: false, error: 'Enter number with country code, e.g. 254726476468' });
   const n = Math.min(2, Math.max(1, Number(months || 1)));
-  const amount = n === 2 ? 250 : 150;
+  const amount = n * 250;
   const coins = n === 2 ? 200 : 99;
   const checkoutId = 'KING' + Date.now();
   payments.push({
