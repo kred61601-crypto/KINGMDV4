@@ -19,7 +19,16 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 app.use(express.static(PUBLIC_DIR, { index: false }));
 
 const PORT = process.env.PORT || 10000;
-const APP_URL = (process.env.APP_URL || '').replace(/\/+$/, '');
+// Read OAuth credentials from the existing project config as well as the
+// original Render environment variables. Environment variables take priority.
+const OAUTH_CONFIG_FILE = path.join(__dirname, 'oauth.config.json');
+let OAUTH_FILE_CONFIG = {};
+try {
+  OAUTH_FILE_CONFIG = JSON.parse(fs.readFileSync(OAUTH_CONFIG_FILE, 'utf8')) || {};
+} catch (err) {
+  console.warn('[OAuth] oauth.config.json unavailable; using environment variables:', err.message);
+}
+const APP_URL = (process.env.APP_URL || OAUTH_FILE_CONFIG.appUrl || 'https://kingmdv4.onrender.com').replace(/\/+$/, '');
 const JWT_SECRET = process.env.JWT_SECRET || 'KINGMD-WEBSITE-SESSION-SECRET-2026-7d87fd1b740f3cc5f7be31b5253852c5';
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
@@ -746,9 +755,14 @@ function findUsername(s) { return users.find(u => u.username.toLowerCase() === S
 
 function oauth(provider) {
   const p = provider.toUpperCase();
+  const fileProvider = OAUTH_FILE_CONFIG[provider] || {};
+  const rawId = process.env[p + '_CLIENT_ID'] || fileProvider.clientId || '';
+  const rawSecret = process.env[p + '_CLIENT_SECRET'] || fileProvider.clientSecret || '';
+  const id = String(rawId).startsWith('PASTE_') ? '' : rawId;
+  const secret = String(rawSecret).startsWith('PASTE_') ? '' : rawSecret;
   return {
-    id: process.env[p + '_CLIENT_ID'],
-    secret: process.env[p + '_CLIENT_SECRET'],
+    id,
+    secret,
     callback: APP_URL + '/api/auth/' + provider + '/callback'
   };
 }
