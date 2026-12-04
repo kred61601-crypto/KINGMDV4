@@ -888,7 +888,7 @@ app.post('/request-qr', async (req, res) => {
           continue;
         }
         pendingQrLinks.set(deviceId, { ownerId: account?.id || '', username: account?.username || '', engine: base, createdAt: new Date().toISOString(), at: Date.now() });
-        return res.json({ success: true, qrImage: data.qrImage, state: data.state || 'pairing', serverInfo: serverInfoForEngine(base) });
+        return res.json({ success: true, mode: 'qr', qrImage: data.qrImage, qr: data.qrImage, expiresInMs: 30000, state: data.state || 'pairing', serverInfo: serverInfoForEngine(base) });
       } catch (e) { lastError = e.message || lastError; }
     }
     return res.status(502).json({ success: false, error: lastError });
@@ -914,7 +914,7 @@ app.get('/request-qr-status', async (req, res) => {
       pendingQrLinks.delete(deviceId);
       return res.json({ success: true, connected: true, number });
     }
-    return res.json({ success: true, connected: false, state: data.state || 'pairing' });
+    return res.json({ success: true, connected: false, qrImage: data.qrImage || data.qr || null, expired: !!data.expired, state: data.state || 'pairing' });
   } catch (_) { return res.status(502).json({ success: false, error: 'QR status service is unavailable.' }); }
 });
 
@@ -3365,23 +3365,33 @@ app.get('/api/admin/users/:userId/premium-log', requireUser, adminOnly, (req, re
 });
 
 
-// Compatibility endpoint used by the Admin → All chats screen.
-app.get('/api/dm/inbox', requireUser, requireV12Staff, (req, res) => {
+// Compatibility endpoints used by the Messages screen for both ordinary users and staff.
+app.get('/api/dm/admins', requireUser, (req, res) => {
+  const list = users.filter(u => isV12Staff(u) && u.id !== req.account.id).map(u => ({
+    id: u.id, username: u.username || u.name || 'Admin', photo: u.photo || u.avatar || '',
+    verified: true, badges: { admin: true, verified: true, premium: isPremiumUser(u) }
+  }));
+  res.json({ success: true, admins: list });
+});
+app.get('/api/dm/inbox', requireUser, (req, res) => {
+  const staff = isV12Staff(req.account);
   const all = Object.entries(v12Data.adminChats || {}).flatMap(([key, messages]) => {
     const [userId, adminId] = key.split(':');
+    if (!staff && userId !== req.account.id) return [];
     const fresh = v12FreshMessages(messages);
     const user = users.find(x => x.id === userId);
     const admin = users.find(x => x.id === adminId);
-    if (!user || !fresh.length) return [];
+    if (!user || !admin || !fresh.length) return [];
     const last = fresh[fresh.length - 1];
-    return [{ id: userId, userId, username: user.username || user.name || 'User',
-      photo: user.photo || user.avatar || '', adminId, adminName: admin ? (admin.username || admin.name) : 'Admin',
+    return [{ id: staff ? userId : 'me', userId, username: staff ? (user.username || user.name || 'User') : (admin.username || admin.name || 'Admin'),
+      photo: staff ? (user.photo || user.avatar || '') : (admin.photo || admin.avatar || ''), adminId, adminName: admin.username || admin.name || 'Admin',
       text: last.text || (last.photo ? '📷 Photo attachment' : ''), at: last.createdAt || '',
       from: last.from === adminId ? 'admin' : 'user', read: !!last.read,
-      unread: fresh.filter(m => m.from === userId && !m.read).length }];
+      unread: fresh.filter(m => m.from === (staff ? userId : adminId) && !m.read).length,
+      badges: staff ? { verified: !!user.isVerified, premium: isPremiumUser(user), admin: false } : { verified: true, premium: isPremiumUser(admin), admin: true } }];
   });
   all.sort((a,b) => Date.parse(b.at || 0) - Date.parse(a.at || 0));
-  res.json({ success: true, threads: all });
+  res.json({ success: true, admin: staff, threads: all });
 });
 
 // ===== 404 FOR API =====
