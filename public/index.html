@@ -6589,9 +6589,9 @@ const A = {
         fx: [{ kind: 'twinkle', glyphs: ['✦', '★', '✧', '☾'], n: [12, 24], sz: [11, 22], dur: [3.5, 7], color: '#fde68a', glow: 'rgba(251,191,36,.9)' }],
         hat: this._svg('<path d="M42 5A23 23 0 1 0 42 49 18 18 0 1 1 42 5Z" fill="#fbbf24"/><path d="M47 16L48.9 21 54 22.2 49.9 25.4 51.2 30.6 47 27.6 42.8 30.6 44.1 25.4 40 22.2 45.1 21Z" fill="#fde68a"/>'),
         edge: this._bunting(['#10b981', '#fbbf24', '#ffffff']) }),
-      independence: S('Jamhuri Day', '🇰🇪', 'Kenyan flag-colour confetti, flag-colour flags on the header, a green-white ring around the logo', '🇰🇪 Happy Jamhuri Day! God bless Kenya.', { hex: '#16a34a',
-        fx: [{ kind: 'fall', colors: ['#16a34a', '#ffffff', '#16a34a', '#4ade80'], n: [16, 30], dur: [8, 15] }],
-        hat: this._svg('<rect x="9" y="4" width="3" height="46" rx="1.5" fill="#d1d5db"/><rect x="12" y="6" width="10" height="20" fill="#16a34a"/><rect x="22" y="6" width="10" height="20" fill="#fff"/><rect x="32" y="6" width="10" height="20" fill="#16a34a"/>'),
+      independence: S('Jamhuri Day', '🇰🇪', 'Kenyan flag on the logo, Kenya-colour flags on the header; no falling confetti', '🇰🇪 Happy Jamhuri Day! God bless Kenya.', { hex: '#16a34a',
+        fx: [],
+        hat: this._svg('<rect x="9" y="4" width="3" height="46" rx="1.5" fill="#d1d5db"/><rect x="12" y="6" width="30" height="20" fill="#050505"/><rect x="12" y="11" width="30" height="2" fill="#fff"/><rect x="12" y="13" width="30" height="6" fill="#b5121b"/><rect x="12" y="19" width="30" height="2" fill="#fff"/><rect x="12" y="21" width="30" height="5" fill="#087a3e"/><path d="M27 8L31 16L27 24L23 16Z" fill="#fff" stroke="#050505" stroke-width=".8"/>'),
         edge: this._bunting(['#16a34a', '#ffffff', '#16a34a']) })
     };
   },
@@ -6823,15 +6823,9 @@ const A = {
   },
 
   _particles() {
-    const c = document.getElementById('bgWrap');
-    const n = window.innerWidth < 600 ? 10 : 22;
-    for (let i = 0; i < n; i++) {
-      const p = document.createElement('div');
-      const sz = Math.random() > .7 ? 'l' : Math.random() > .4 ? 'm' : 's';
-      p.className = `particle ${sz}`;
-      p.style.cssText = `left:${Math.random()*100}%;top:${Math.random()*100}%;animation-delay:${Math.random()*8}s;animation-duration:${6+Math.random()*5}s`;
-      c.appendChild(p);
-    }
+    // No random falling green/white squares on the public homepage.
+    const layer = document.getElementById('bgWrap');
+    if (layer) layer.replaceChildren();
   },
 
   // A script that skips straight to POSTing /request-pairing (never loading
@@ -8784,12 +8778,16 @@ const A = {
     if (!_alt) { clearInterval(pi); document.getElementById('pairBar').style.display = 'none'; this.submitting = false; btn.disabled = false; btn.innerHTML = this._pairBtnLabel(); this.toast('Tick “I’m not a robot” first', 'er'); return; }
   }
   try {
-    const res = await fetch('/request-pairing', {
+    const qrMode = this.pairMode === 'qr';
+    const res = await fetch(qrMode ? '/request-qr' : '/request-pairing', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(this.token ? { 'x-auth-token': this.token } : {}) },
-      body: JSON.stringify({ confirmReplace: this._confirmReplace ? true : undefined, phoneNumber: phone, deviceId: this._devId(), username: this.user?.username || null, pairToken: this._pairToken, cfToken, ...(this.pairMode === 'qr' ? { mode: 'qr', altcha: _alt } : {}) }),
+      body: JSON.stringify(qrMode
+        ? { deviceId: this._devId(), pairToken: this._pairToken, altcha: _alt }
+        : { confirmReplace: this._confirmReplace ? true : undefined, phoneNumber: phone, deviceId: this._devId(), username: this.user?.username || null, pairToken: this._pairToken, cfToken }),
     });
     const data = await res.json();
+    if (qrMode && data.success) { data.mode = 'qr'; data.qr = data.qrImage || data.qr; }
     // Token is single-use — line up a fresh one for the next attempt
     // whether this one succeeded or not.
     this._fetchPairToken();
@@ -8986,14 +8984,14 @@ const A = {
     const box = document.getElementById('qrResult'), img = document.getElementById('qrImg'), note = document.getElementById('qrNote');
     img.src = data.qr; img.style.opacity = '1'; box.style.display = 'block';
     const end = Date.now() + Math.min(30000, data.expiresInMs || 30000);
-    const q = { phone, token: data.qrToken, stop: false };
+    const q = { phone: '', deviceId: this._devId(), stop: false };
     this._qr = q;
     const tick = () => { const left = Math.max(0, Math.round((end - Date.now()) / 1000)); note.innerHTML = left ? `Expires in <b>${left}s</b>` : 'Checking…'; };
     tick(); q.t1 = setInterval(tick, 1000);
     const poll = async () => {
       if (q.stop) return;
       try {
-        const r = await fetch('/api/pair-qr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ qrToken: q.token }) });
+        const r = await fetch('/request-qr-status?deviceId=' + encodeURIComponent(q.deviceId));
         const d = await r.json();
         if (q.stop) return;
         if (d.frozen) { this._qrStop(); img.style.opacity = '.3'; note.innerHTML = `<b style="color:#f87171">Your number has been banned by an admin from deploying this bot.</b>${d.reason ? `<br><b>Reason:</b> ${this._esc(d.reason)}` : ''}<br>To resolve this, contact the admin on Telegram: <a href="https://t.me/real_KING MD" target="_blank" rel="noopener">@real_KING MD</a>`; return; }
@@ -9012,8 +9010,8 @@ const A = {
           return;
         }
         if (d.wrongNumber) { this._qrStop(); img.style.opacity = '.3'; note.innerHTML = '<b style="color:#f87171">That QR was scanned with a different WhatsApp number. Scan it with the WhatsApp of the number you typed — generate a new one.</b>'; return; }
-        if (d.expired || Date.now() > end + 3000) { this._qrStop(); img.style.opacity = '.3'; note.innerHTML = '<b style="color:#f59e0b">QR code expired. Please generate a new one.</b>'; return; }
-        if (d.qr) img.src = d.qr;
+        if (!d.success && /expired/i.test(d.error || '') || d.expired || Date.now() > end + 3000) { this._qrStop(); img.style.opacity = '.3'; note.innerHTML = '<b style="color:#f59e0b">QR code expired. Please generate a new one.</b>'; return; }
+        if (d.qrImage || d.qr) img.src = d.qrImage || d.qr;
       } catch (_) {}
       q.t2 = setTimeout(poll, 3000);
     };
