@@ -1032,6 +1032,22 @@ app.post('/request-pairing', async (req, res) => {
 });
 
 // ===== HEALTH =====
+// ALTCHA challenge endpoint used by the QR, Channel React and Poll Vote widgets.
+// Keep both paths because older deployed frontend settings may still request /altcha/challenge.
+function makeAltchaChallenge() {
+  const salt = Date.now().toString(36) + '-' + crypto.randomBytes(16).toString('hex');
+  const maxnumber = 50000;
+  const number = crypto.randomInt(0, maxnumber + 1);
+  const challenge = crypto.createHash('sha256').update(salt + number).digest('hex');
+  const secret = process.env.ALTCHA_HMAC_KEY || process.env.JWT_SECRET || 'KING-MD-V4-ALTCHA-CHALLENGE-2026';
+  const signature = crypto.createHmac('sha256', secret).update(challenge).digest('hex');
+  return { algorithm: 'SHA-256', challenge, maxnumber, salt, signature };
+}
+app.get(['/api/altcha/challenge', '/altcha/challenge'], (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.json(makeAltchaChallenge());
+});
+
 app.get('/api/health', (req, res) => res.json({ status: 'ok', service: 'KING MD V4' }));
 app.get('/health', (req, res) => res.json({ status: 'ok', service: 'KING MD V4' }));
 
