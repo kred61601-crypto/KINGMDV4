@@ -2691,6 +2691,67 @@ async function handleChannelReact(req, res) {
   }
 }
 
+// ===== CHANNEL AUTO-REACT SETTINGS API =====
+// Stores each user's channel configuration on the site. Actual post monitoring/reaction delivery
+// is performed by a connected bot engine that supports this feature.
+const AUTO_REACT_FILE = path.join(DATA_DIR, 'auto-react.json');
+function loadAutoReact() {
+  const value = loadJsonFile(AUTO_REACT_FILE, {});
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+let autoReactData = loadAutoReact();
+function saveAutoReact() { saveJsonFile(AUTO_REACT_FILE, autoReactData); }
+function autoReactFor(userId) {
+  const id = String(userId);
+  if (!Array.isArray(autoReactData[id])) autoReactData[id] = [];
+  return autoReactData[id];
+}
+function autoReactUsage() {
+  const now = new Date();
+  const reset = new Date(now); reset.setHours(24, 0, 0, 0);
+  return { used: 0, limit: 999, resetAt: reset.toISOString() };
+}
+app.get('/api/autoreact', requireUser, (req, res) => {
+  const channels = autoReactFor(req.account.id);
+  res.json({ success: true, premium: isPremiumUser(req.account), channels, max: 3, usage: autoReactUsage(), log: [] });
+});
+app.post('/api/autoreact/save', requireUser, (req, res) => {
+  if (!isPremiumUser(req.account)) return res.status(403).json({ success: false, error: 'Premium is required for Channel Auto React.' });
+  const b = req.body || {};
+  const link = parseChannelLink(b.link || '');
+  if (!link) return res.status(400).json({ success: false, error: 'Enter a valid WhatsApp channel link.' });
+  const emojis = Array.isArray(b.emojis) ? b.emojis.map(x => String(x || '').trim()).filter(Boolean).slice(0, 5) : [];
+  if (!emojis.length) return res.status(400).json({ success: false, error: 'Choose at least one reaction emoji.' });
+  const channels = autoReactFor(req.account.id);
+  const id = String(b.id || '').slice(0, 80);
+  let current = id ? channels.find(x => x.id === id) : null;
+  if (!current && channels.length >= 3) return res.status(400).json({ success: false, error: 'You can add up to 3 channels.' });
+  if (current) {
+    Object.assign(current, { link, emojis, name: String(b.name || current.name || 'WhatsApp channel').slice(0, 100), enabled: b.enabled !== false, updatedAt: new Date().toISOString() });
+  } else {
+    current = { id: crypto.randomUUID(), link, emojis, name: String(b.name || 'WhatsApp channel').slice(0, 100), enabled: b.enabled !== false, createdAt: new Date().toISOString() };
+    channels.push(current);
+  }
+  saveAutoReact();
+  res.json({ success: true, channel: current, channels });
+});
+app.post('/api/autoreact/toggle', requireUser, (req, res) => {
+  if (!isPremiumUser(req.account)) return res.status(403).json({ success: false, error: 'Premium is required for Channel Auto React.' });
+  const b = req.body || {}, channels = autoReactFor(req.account.id);
+  const channel = channels.find(x => x.id === String(b.id || ''));
+  if (!channel) return res.status(404).json({ success: false, error: 'Channel not found.' });
+  channel.enabled = !!b.enabled; channel.updatedAt = new Date().toISOString(); saveAutoReact();
+  res.json({ success: true, channel });
+});
+app.post('/api/autoreact/delete', requireUser, (req, res) => {
+  if (!isPremiumUser(req.account)) return res.status(403).json({ success: false, error: 'Premium is required for Channel Auto React.' });
+  const id = String((req.body || {}).id || ''), channels = autoReactFor(req.account.id);
+  const next = channels.filter(x => x.id !== id);
+  if (next.length === channels.length) return res.status(404).json({ success: false, error: 'Channel not found.' });
+  autoReactData[String(req.account.id)] = next; saveAutoReact();
+  res.json({ success: true, channels: next });
+});
+
 app.post('/api/channel-react', requireUser, handleChannelReact);
 app.post('/api/channel-react/send', requireUser, handleChannelReact);
 
