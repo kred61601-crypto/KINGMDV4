@@ -1587,7 +1587,8 @@ app.get('/api/my-bots', requireUser, async (req, res) => {
   const bots = mine.map(b => {
     const info = states[normalizePhone(b.number)];
     const rawState = info && typeof info === 'object' ? info.state : info;
-    const liveState = rawState != null || (info && info.connected === true) ? normalizeBotState(rawState, info) : normalizeBotState(typeof b.state === 'object' ? b.state.state : b.state);
+    // Missing live engine data is unknown, not proof that WhatsApp is offline.
+    const liveState = info == null ? 'checking' : normalizeBotState(rawState, info);
     const oldState = normalizeBotState(typeof b.state === 'object' ? b.state.state : b.state);
     if (liveState !== oldState) {
       if (liveState === 'online' || liveState === 'offline') {
@@ -1623,7 +1624,7 @@ app.post('/api/bots/status', async (req, res) => {
     const normalized = {};
     for (const n of nums) {
       const info = merged[n];
-      const st = normalizeBotState(info && typeof info === 'object' ? info.state : info, info);
+      const st = info == null ? 'checking' : normalizeBotState(info && typeof info === 'object' ? info.state : info, info);
       normalized[n] = { state: st, connected: st === 'online', updatedAt: (info && info.updatedAt) || null };
     }
     if (account) {
@@ -1644,7 +1645,10 @@ app.post('/api/bots/status', async (req, res) => {
     }
     res.json({ success: true, bots: normalized });
   } catch (e) {
-    res.status(502).json({ success: false, error: e.message || 'Engine status unavailable', bots: {} });
+    // An unavailable status endpoint cannot prove that a bot is offline.
+    const checking = {};
+    nums.forEach(n => { checking[n] = { state: 'checking', connected: false, updatedAt: null }; });
+    res.json({ success: true, checking: true, bots: checking });
   }
 });
 
@@ -2918,7 +2922,7 @@ function manageBotRequestIdentity(req) {
     const tokenNumber = normalizePhone(claims.botNumber || claims.number || '');
     const suppliedNumber = normalizePhone(b.phoneNumber || b.number || req.query.number || '');
     const number = suppliedNumber || tokenNumber;
-    if (!claims.isBot || !/^\\d{8,15}$/.test(tokenNumber) || tokenNumber !== number) return null;
+    if (!claims.isBot || !/^\d{8,15}$/.test(tokenNumber) || tokenNumber !== number) return null;
     const record = botRecords.find(x => normalizePhone(x.number) === number);
     if (!record) return null;
     return { number, claims, record };
@@ -3036,15 +3040,18 @@ app.get('/api/bot/panel', async (req, res) => {
   const number = normalizePhone(req.query.number || req.headers['x-bot-number'] || '');
   if (!/^\d{8,15}$/.test(number)) return res.json({ success: false, error: 'Need bot number' });
   const rec = botRecords.find(x => normalizePhone(x.number) === number);
-  let state = 'offline';
+  let state = 'checking';
   try {
-    const all = await engineFetchAll('/api/status?numbers=' + number);
+    const all = await engineFetchAll('/api/status?numbers=' + encodeURIComponent(number));
+    let found = false;
     for (const d of all) {
-      if (d.bots && d.bots[number]) state = normalizeBotState(d.bots[number].state || d.bots[number], d.bots[number]);
+      if (d.bots && Object.prototype.hasOwnProperty.call(d.bots, number)) {
+        state = normalizeBotState(d.bots[number] && d.bots[number].state || d.bots[number], d.bots[number]);
+        found = true;
+      }
     }
-  } catch (_) {
-    if (rec) state = normalizeBotState(rec.state);
-  }
+    if (!found) state = 'checking';
+  } catch (_) { state = 'checking'; }
   res.json({ success: true, bot: { number, state, connected: state === 'online', ownerId: rec ? rec.ownerId : '' } });
 });
 
