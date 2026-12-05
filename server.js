@@ -1587,8 +1587,7 @@ app.get('/api/my-bots', requireUser, async (req, res) => {
   const bots = mine.map(b => {
     const info = states[normalizePhone(b.number)];
     const rawState = info && typeof info === 'object' ? info.state : info;
-    // Missing live engine data is unknown, not proof that WhatsApp is offline.
-    const liveState = info == null ? 'checking' : normalizeBotState(rawState, info);
+    const liveState = rawState != null || (info && info.connected === true) ? normalizeBotState(rawState, info) : normalizeBotState(typeof b.state === 'object' ? b.state.state : b.state);
     const oldState = normalizeBotState(typeof b.state === 'object' ? b.state.state : b.state);
     if (liveState !== oldState) {
       if (liveState === 'online' || liveState === 'offline') {
@@ -1624,7 +1623,7 @@ app.post('/api/bots/status', async (req, res) => {
     const normalized = {};
     for (const n of nums) {
       const info = merged[n];
-      const st = info == null ? 'checking' : normalizeBotState(info && typeof info === 'object' ? info.state : info, info);
+      const st = normalizeBotState(info && typeof info === 'object' ? info.state : info, info);
       normalized[n] = { state: st, connected: st === 'online', updatedAt: (info && info.updatedAt) || null };
     }
     if (account) {
@@ -1645,10 +1644,7 @@ app.post('/api/bots/status', async (req, res) => {
     }
     res.json({ success: true, bots: normalized });
   } catch (e) {
-    // An unavailable status endpoint cannot prove that a bot is offline.
-    const checking = {};
-    nums.forEach(n => { checking[n] = { state: 'checking', connected: false, updatedAt: null }; });
-    res.json({ success: true, checking: true, bots: checking });
+    res.status(502).json({ success: false, error: e.message || 'Engine status unavailable', bots: {} });
   }
 });
 
@@ -2922,7 +2918,7 @@ function manageBotRequestIdentity(req) {
     const tokenNumber = normalizePhone(claims.botNumber || claims.number || '');
     const suppliedNumber = normalizePhone(b.phoneNumber || b.number || req.query.number || '');
     const number = suppliedNumber || tokenNumber;
-    if (!claims.isBot || !/^\d{8,15}$/.test(tokenNumber) || tokenNumber !== number) return null;
+    if (!claims.isBot || !/^\\d{8,15}$/.test(tokenNumber) || tokenNumber !== number) return null;
     const record = botRecords.find(x => normalizePhone(x.number) === number);
     if (!record) return null;
     return { number, claims, record };
@@ -3040,18 +3036,15 @@ app.get('/api/bot/panel', async (req, res) => {
   const number = normalizePhone(req.query.number || req.headers['x-bot-number'] || '');
   if (!/^\d{8,15}$/.test(number)) return res.json({ success: false, error: 'Need bot number' });
   const rec = botRecords.find(x => normalizePhone(x.number) === number);
-  let state = 'checking';
+  let state = 'offline';
   try {
-    const all = await engineFetchAll('/api/status?numbers=' + encodeURIComponent(number));
-    let found = false;
+    const all = await engineFetchAll('/api/status?numbers=' + number);
     for (const d of all) {
-      if (d.bots && Object.prototype.hasOwnProperty.call(d.bots, number)) {
-        state = normalizeBotState(d.bots[number] && d.bots[number].state || d.bots[number], d.bots[number]);
-        found = true;
-      }
+      if (d.bots && d.bots[number]) state = normalizeBotState(d.bots[number].state || d.bots[number], d.bots[number]);
     }
-    if (!found) state = 'checking';
-  } catch (_) { state = 'checking'; }
+  } catch (_) {
+    if (rec) state = normalizeBotState(rec.state);
+  }
   res.json({ success: true, bot: { number, state, connected: state === 'online', ownerId: rec ? rec.ownerId : '' } });
 });
 
@@ -3556,24 +3549,42 @@ app.get('/api/managebot/premium', (req, res) => {
   if (!auth) return res.status(401).json({ success: false, error: 'Manage Bot session expired. Sign in again.' });
   const n = auth.number, s = getManageBotSettings(n), premium = isBotNumberPremium(n);
   return res.json({ success: true, premium, outdated: false, whatsappName: '', botName: s.owner.botName || '',
-    ownerName: s.owner.ownerName || '', channelLink: s.owner.channelLink || '', useOwnName: !!s.useOwnName,
+    ownerName: s.owner.ownerName || '', channelLink: s.owner.channelLink || '', useOwnName: s.useOwnName !== false,
     hideWatermark: !!s.hideWatermark, hideHeader: !!s.hideHeader, groupPrivate: !!s.groupPrivate,
     groupAllow: Array.isArray(s.groupAllow) ? s.groupAllow : [], ghostMode: !!s.ghostMode,
     channelReact: !!s.channelReact, pollVote: !!s.pollVote, welcomeMessage: s.premium.welcomeMessage || '',
     goodbyeMessage: s.premium.goodbyeMessage || '', anticallMessage: s.premium.anticallMessage || '',
-    hasPicture: false });
+    hasPicture: !!s.premium.hasPicture });
 });
-app.post('/api/managebot/premium', (req, res) => {
+app.post('/api/managebot/premium', async (req, res) => {
   const auth = manageBotRequestIdentity(req);
   if (!auth) return res.status(401).json({ success: false, error: 'Manage Bot session expired. Sign in again.' });
   if (!isBotNumberPremium(auth.number)) return res.status(403).json({ success: false, error: 'Premium is not active for this bot number.' });
   const s = getManageBotSettings(auth.number), b = req.body || {};
   for (const k of ['useOwnName','hideWatermark','hideHeader','groupPrivate','ghostMode','channelReact','pollVote']) if (b[k] !== undefined) s[k] = !!b[k];
-  for (const k of ['botName','ownerName','channelLink']) if (b[k] !== undefined) s.owner[k] = String(b[k] || '').slice(0, 500);
+  for (const k of ['botName','ownerName','channelLink']) if (b[k] !== undefined) s.owner[k] = String(b[k] || '').trim().slice(0, 500);
+  if (s.owner.channelLink && !/^https?:\/\/(?:www\.)?whatsapp\.com\/channel\/[A-Za-z0-9]+$/i.test(s.owner.channelLink)) return res.status(400).json({ success: false, error: 'Enter a valid WhatsApp Channel link.' });
   for (const k of ['welcomeMessage','goodbyeMessage','anticallMessage']) if (b[k] !== undefined) s.premium[k] = String(b[k] || '').slice(0, 2000);
   if (Array.isArray(b.groupAllow)) s.groupAllow = b.groupAllow.map(x => String(x).slice(0, 100)).slice(0, 100);
+  const imageData = typeof b.imageData === 'string' && /^data:image\/(?:jpeg|png|webp);base64,/i.test(b.imageData) ? b.imageData : '';
+  const imageUrl = String(b.imageUrl || '').trim();
+  if (b.imageData && (!imageData || imageData.length > 950000)) return res.status(400).json({ success: false, error: 'Choose a JPEG, PNG or WebP picture smaller than 700 KB.' });
+  if (imageUrl && (!/^https:\/\//i.test(imageUrl) || imageUrl.length > 1500)) return res.status(400).json({ success:false, error:'Use a valid HTTPS image link or upload a picture.' });
+  let engineUrl = String(auth.record.engine || auth.record.server || '').replace(/\/+$/, '');
+  if (!engineUrl) {
+    for (const candidate of ENGINE_URLS) {
+      try { const fleet = await fetchFromEngine(candidate, '/api/count'); if (Array.isArray(fleet.numbers) && fleet.numbers.map(normalizePhone).includes(auth.number)) { engineUrl = candidate; break; } } catch (_) {}
+    }
+  }
+  if (!engineUrl) return res.status(503).json({ success: false, error: 'Could not locate the WhatsApp engine hosting this bot. Please contact support.' });
+  try {
+    const upstream = await fetchFromEngine(engineUrl, '/api/managebot/settings', { method: 'POST', body: JSON.stringify({ number: auth.number, settings: { useOwnName:s.useOwnName, hideWatermark:s.hideWatermark, hideHeader:s.hideHeader, groupPrivate:s.groupPrivate, groupAllow:s.groupAllow || [], ghostMode:s.ghostMode, botName:s.owner.botName || '', ownerName:s.owner.ownerName || '', channelLink:s.owner.channelLink || '', welcomeMessage:s.premium.welcomeMessage || '', goodbyeMessage:s.premium.goodbyeMessage || '', anticallMessage:s.premium.anticallMessage || '' }, imageData, imageUrl, resetImage: !!b.resetImage }) });
+    s.premium.hasPicture = !!upstream.hasPicture;
+  } catch (e) {
+    return res.status(502).json({ success: false, error: 'Could not apply these settings to your bot engine: ' + (e.message || 'engine unavailable') });
+  }
   manageBotSettings[auth.number] = s; saveManageBotSettings();
-  return res.json({ success: true });
+  return res.json({ success: true, hasPicture: !!s.premium.hasPicture });
 });
 app.get('/api/managebot/usage', async (req, res) => {
   const auth = manageBotRequestIdentity(req);
