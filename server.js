@@ -2893,6 +2893,49 @@ app.post('/api/v1/poll', async (req, res) => {
   res.json({ success: true, message: 'Queued' });
 });
 
+// Persistent per-bot Manage Bot settings. The bot number is always taken from
+// the authenticated password token, never trusted from an arbitrary request.
+const MANAGEBOT_SETTINGS_FILE = path.join(DATA_DIR, 'managebot-settings.json');
+let manageBotSettings = loadJsonFile(MANAGEBOT_SETTINGS_FILE, {});
+if (!manageBotSettings || typeof manageBotSettings !== 'object' || Array.isArray(manageBotSettings)) manageBotSettings = {};
+function saveManageBotSettings() { saveJsonFile(MANAGEBOT_SETTINGS_FILE, manageBotSettings); }
+function defaultManageBotSettings() {
+  return { mode: 'public', prefix: ['.'], features: {}, owner: {}, premium: {}, channelReact: false, pollVote: false };
+}
+function getManageBotSettings(number) {
+  const n = normalizePhone(number);
+  const saved = manageBotSettings[n] && typeof manageBotSettings[n] === 'object' ? manageBotSettings[n] : {};
+  return { ...defaultManageBotSettings(), ...saved,
+    features: { ...(saved.features || {}) }, owner: { ...(saved.owner || {}) },
+    premium: { ...(saved.premium || {}) } };
+}
+function manageBotRequestIdentity(req) {
+  const b = req.body || {};
+  const token = String(b.token || req.query.token || '').trim();
+  if (!token) return null;
+  try {
+    const claims = jwt.verify(token, SECRET);
+    const tokenNumber = normalizePhone(claims.botNumber || claims.number || '');
+    const suppliedNumber = normalizePhone(b.phoneNumber || b.number || req.query.number || '');
+    const number = suppliedNumber || tokenNumber;
+    if (!claims.isBot || !/^\\d{8,15}$/.test(tokenNumber) || tokenNumber !== number) return null;
+    const record = botRecords.find(x => normalizePhone(x.number) === number);
+    if (!record) return null;
+    return { number, claims, record };
+  } catch (_) { return null; }
+}
+function isBotNumberPremium(number) {
+  const n = premiumNumberDigits(number);
+  const row = premiumNumberData.numbers.find(x => premiumNumberDigits(x.number) === n && !x.revoked);
+  if (row && (Date.parse(row.until || '') || 0) > Date.now()) return true;
+  // Also recognize Premium purchased on an account whose verified/linked phone
+  // is this bot number; the admin-granted number ledger remains authoritative too.
+  const linked = users.find(u =>
+    (premiumNumberDigits(u.boundNumber) === n || premiumNumberDigits(u.phone) === n) &&
+    isPremiumUser(u));
+  return !!linked;
+}
+
 // ===== MANAGE BOT LOGIN - BOT PASSWORD IS THE LOGIN =====
 // NO requireUser here. Bot password alone is enough.
 // This works for ALL already-deployed bots.
@@ -2938,6 +2981,8 @@ async function kingBotLoginHandler(req, res) {
     const token = jwt.sign({ id: ownerId, botNumber: number, isBot: true }, SECRET, { expiresIn: '30d' });
     return res.json({
       success: true, token, botNumber: number, number,
+      server: ENGINE_URLS[0] || '',
+      settings: getManageBotSettings(number),
       message: 'Welcome back!', bot: { number, state: anyBot.state || 'offline' }
     });
   } catch (e) {
@@ -3453,6 +3498,97 @@ app.get('/api/dm/inbox', requireUser, (req, res) => {
   });
   all.sort((a,b) => Date.parse(b.at || 0) - Date.parse(a.at || 0));
   res.json({ success: true, admin: staff, threads: all });
+});
+
+// Bot-engine lookup for the authoritative Premium number list.
+app.get('/api/bot/premium-status', (req, res) => {
+  if (String(req.headers['x-pair-bridge-key'] || '') !== PAIR_BRIDGE_KEY) return res.status(401).json({ success: false, error: 'Unauthorized.' });
+  const number = premiumNumberDigits(req.query.number || '');
+  if (!/^\\d{8,15}$/.test(number)) return res.status(400).json({ success: false, error: 'Invalid bot number.' });
+  const row = premiumNumberData.numbers.find(x => premiumNumberDigits(x.number) === number && !x.revoked && (Date.parse(x.until || '') || 0) > Date.now());
+  return res.json({ success: true, premium: !!row, number, until: row ? row.until : null });
+});
+
+// ===== MANAGE BOT API (the app settings screen calls these routes) =====
+app.get('/api/managebot/attempts', (req, res) => res.json({ success: true, attemptsLeft: 5, max: 5 }));
+app.post('/api/managebot/logout', (req, res) => res.json({ success: true }));
+
+app.post('/api/managebot/update', (req, res) => {
+  const auth = manageBotRequestIdentity(req);
+  if (!auth) return res.status(401).json({ success: false, error: 'Manage Bot session expired. Sign in again.' });
+  const { number } = auth;
+  const feature = String(req.body.feature || '').trim();
+  const value = req.body.value;
+  const allowed = new Set(['mode','prefix','statusReactEmoji','autotyping','autorecording','anticall','antidelete','autostatusview','autostatusreact','autoreact','menutag','infotip',
+    'antilink','antibot','antitaggroup','antichfwd','antibadword','antispam','welcome','goodbye','ghostMode','useOwnName','hideWatermark','hideHeader','groupPrivate','groupAllow','botName','ownerName','channelLink']);
+  const s = getManageBotSettings(number);
+  if (!feature || !allowed.has(feature) && !feature.startsWith('g:')) return res.status(400).json({ success: false, error: 'Unsupported setting.' });
+  if (feature.startsWith('g:')) {
+    const key = feature.slice(2);
+    if (!['antilink','antibot','antitaggroup','antichfwd','antibadword','antispam'].includes(key)) return res.status(400).json({ success: false, error: 'Unsupported group setting.' });
+    s.features[key] = !!value;
+  } else if (feature === 'mode') {
+    if (!['public','private'].includes(String(value))) return res.status(400).json({ success: false, error: 'Invalid bot mode.' });
+    s.mode = String(value);
+  } else if (feature === 'prefix') {
+    const list = (Array.isArray(value) ? value : [value]).map(x => String(x || '')).filter(x => /^[^A-Za-z0-9\\s"'`]{1}$/.test(x));
+    s.prefix = ['.'].concat([...new Set(list.filter(x => x !== '.'))]);
+  } else if (['botName','ownerName','channelLink'].includes(feature)) {
+    s.owner[feature] = String(value || '').slice(0, 500);
+  } else if (['autotyping','autorecording','anticall','antidelete','autostatusview','autostatusreact','autoreact','menutag','infotip'].includes(feature)) {
+    s.features[feature] = !!value;
+  } else {
+    s[feature] = value;
+  }
+  manageBotSettings[number] = s; saveManageBotSettings();
+  return res.json({ success: true, settings: s });
+});
+
+app.get('/api/managebot/premium', (req, res) => {
+  const auth = manageBotRequestIdentity(req);
+  if (!auth) return res.status(401).json({ success: false, error: 'Manage Bot session expired. Sign in again.' });
+  const n = auth.number, s = getManageBotSettings(n), premium = isBotNumberPremium(n);
+  return res.json({ success: true, premium, outdated: false, whatsappName: '', botName: s.owner.botName || '',
+    ownerName: s.owner.ownerName || '', channelLink: s.owner.channelLink || '', useOwnName: !!s.useOwnName,
+    hideWatermark: !!s.hideWatermark, hideHeader: !!s.hideHeader, groupPrivate: !!s.groupPrivate,
+    groupAllow: Array.isArray(s.groupAllow) ? s.groupAllow : [], ghostMode: !!s.ghostMode,
+    channelReact: !!s.channelReact, pollVote: !!s.pollVote, welcomeMessage: s.premium.welcomeMessage || '',
+    goodbyeMessage: s.premium.goodbyeMessage || '', anticallMessage: s.premium.anticallMessage || '',
+    hasPicture: false });
+});
+app.post('/api/managebot/premium', (req, res) => {
+  const auth = manageBotRequestIdentity(req);
+  if (!auth) return res.status(401).json({ success: false, error: 'Manage Bot session expired. Sign in again.' });
+  if (!isBotNumberPremium(auth.number)) return res.status(403).json({ success: false, error: 'Premium is not active for this bot number.' });
+  const s = getManageBotSettings(auth.number), b = req.body || {};
+  for (const k of ['useOwnName','hideWatermark','hideHeader','groupPrivate','ghostMode','channelReact','pollVote']) if (b[k] !== undefined) s[k] = !!b[k];
+  for (const k of ['botName','ownerName','channelLink']) if (b[k] !== undefined) s.owner[k] = String(b[k] || '').slice(0, 500);
+  for (const k of ['welcomeMessage','goodbyeMessage','anticallMessage']) if (b[k] !== undefined) s.premium[k] = String(b[k] || '').slice(0, 2000);
+  if (Array.isArray(b.groupAllow)) s.groupAllow = b.groupAllow.map(x => String(x).slice(0, 100)).slice(0, 100);
+  manageBotSettings[auth.number] = s; saveManageBotSettings();
+  return res.json({ success: true });
+});
+app.get('/api/managebot/usage', async (req, res) => {
+  const auth = manageBotRequestIdentity(req);
+  if (!auth) return res.status(401).json({ success: false, error: 'Manage Bot session expired. Sign in again.' });
+  const premium = isBotNumberPremium(auth.number);
+  let online = false;
+  try {
+    const states = await engineFetchAll('/api/status?numbers=' + encodeURIComponent(auth.number));
+    online = states.some(x => x.bots && x.bots[auth.number] && normalizeBotState(x.bots[auth.number].state, x.bots[auth.number]) === 'online');
+  } catch (_) {}
+  return res.json({ success: true, locked: !premium, outdated: false, online, uptimeSec: 0, total: 0, top: [], entries: [] });
+});
+app.post('/api/managebot/bot-service', (req, res) => {
+  const auth = manageBotRequestIdentity(req);
+  if (!auth) return res.status(401).json({ success: false, error: 'Manage Bot session expired. Sign in again.' });
+  if (!isBotNumberPremium(auth.number)) return res.status(403).json({ success: false, error: 'Premium is not active for this bot number.' });
+  const kind = String(req.body.kind || '');
+  if (!['react','vote'].includes(kind)) return res.status(400).json({ success: false, error: 'Unknown service.' });
+  const s = getManageBotSettings(auth.number);
+  if (kind === 'react') s.channelReact = !!req.body.on; else s.pollVote = !!req.body.on;
+  manageBotSettings[auth.number] = s; saveManageBotSettings();
+  return res.json({ success: true, react: !!s.channelReact, vote: !!s.pollVote });
 });
 
 // ===== 404 FOR API =====
