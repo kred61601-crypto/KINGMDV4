@@ -23,7 +23,7 @@
   function pollStates() {
     var nums = sess().map(function (s) { return digits(s.phoneNumber); }).filter(Boolean).slice(0, 12); if (!nums.length) return Promise.resolve(false);
     return KM.api('/api/bots/status', { method: 'POST', body: { numbers: nums, deviceId: KM.devId() }, timeout: 12000 }).then(function (r) {
-      if (r.ok && r.d.success) { Object.keys(r.d.bots || {}).forEach(function (n) { online[n] = r.d.bots[n]; }); return true; } return false;
+      if (r.ok && r.d.success) { Object.keys(r.d.bots || {}).forEach(function (n) { var info = r.d.bots[n]; online[n] = info && typeof info === 'object' ? (info.state || (info.connected === true ? 'online' : info.connected === false ? 'offline' : 'checking')) : (info || 'checking'); }); return true; } return false;
     });
   }
   KM.botSpaces = function () { var u = KM.user, list = sess(); return { total: (u && u.botSpaces) || GUEST_SPACES, used: Math.max(list.length, (u && u.usedSpaces) || 0), list: list }; };

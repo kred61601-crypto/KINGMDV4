@@ -9,6 +9,7 @@
   var att = function () { return KM.ls.json('eh_mbatt', {}) || {}; };
   var setAtt = function (v) { if (v) KM.ls.set('eh_mbatt', JSON.stringify(v)); else KM.ls.del('eh_mbatt'); };
   var saved = function () { return KM.ls.json('eh_bots', []); };
+  var digitsForRestore = function (v) { return String(v || '').replace(/\D/g, ''); };
   var saveSaved = function (a) { KM.ls.set('eh_bots', JSON.stringify(a)); };
   function api(path, o) { o = o || {}; o.headers = Object.assign({ 'x-device': dev() }, o.headers || {}); o.auth = false; return KM.api(path, o); }
 
@@ -56,20 +57,21 @@
       if (a.left != null && a.left < 5) { box.hidden = false; box.innerHTML = (wrong ? '<b class="err">Wrong password.</b><br>' : '') + 'You have <b>' + a.left + '</b> ' + (a.left === 1 ? 'attempt' : 'attempts') + ' left.' + (wrong ? ' Go to your bot on WhatsApp and type <b>.password</b> to get your password.' : ''); }
       else { box.hidden = true; box.innerHTML = ''; }
     }
-    function login(number, pass) {
+    function login(number, pass, silent) {
       if ((att().until || 0) > Date.now()) { showAtt(); return; }
       if (!number || !pass) return KM.toast('Enter both number and password', 'er');
-      var btn = $('[data-signin]', body), keep = !!btn; if (btn) btn.classList.add('busy'); KM.toast('Signing in…');
+      var btn = $('[data-signin]', body); if (btn) btn.classList.add('busy'); if (!silent) KM.toast('Signing in…');
       api('/api/managebot/login', { method: 'POST', body: { phoneNumber: number, password: pass } }).then(function (r) {
         if (btn) btn.classList.remove('busy'); var d = r.d || {};
         if (!d.success) {
           if (d.locked) { setAtt({ left: 0, until: d.lockedUntil }); showAtt(); return; }
           if (typeof d.attemptsLeft === 'number') { setAtt({ left: d.attemptsLeft }); showAtt(true); return; }
+          if (silent) { loginView(); return; }
           return KM.toast(d.error || 'Sign in failed', 'er');
         }
         setAtt(null); mb = { token: d.token, server: d.server, number: number, settings: d.settings || {}, password: pass };
         var l = saved(), i = -1; l.forEach(function (b, k) { if (b.number === number) i = k; }); var en = { number: number, password: pass, lastLogin: Date.now() }; if (i >= 0) l[i] = en; else l.push(en); saveSaved(l);
-        KM.buzz(15); KM.toast('Bot unlocked ✓', 'ok'); panel();
+        KM.buzz(15); if (!silent) KM.toast('Bot unlocked ✓', 'ok'); panel();
       });
     }
 
@@ -95,7 +97,7 @@
       $$('[data-cmd]', body).forEach(function (c) { c.onclick = function () { KM.copy(c.dataset.cmd, c.dataset.cmd + ' copied'); }; });
       $$('[data-ah]', body).forEach(function (h) { h.onclick = function () { toggle(h.dataset.ah); }; });
       Object.keys(open).forEach(function (k) { if (open[k]) fill(k); });
-      $('[data-out]', body).onclick = function () { var m = mb; mb = null; open = {}; KM.api('/api/managebot/logout', { method: 'POST', auth: false, body: { server: m.server, token: m.token } }); loginView(); };
+      $('[data-out]', body).onclick = function () { var m = mb; mb = null; open = {}; saveSaved(saved().filter(function (x) { return x.number !== m.number; })); KM.api('/api/managebot/logout', { method: 'POST', auth: false, body: { server: m.server, token: m.token } }); loginView(); };
       KM.mountAds(scr);
     }
     function fill(k) { var box = $('[data-ab="' + k + '"]', body); if (!box || !mb) return; var fresh = box.cloneNode(false); box.parentNode.replaceChild(fresh, box); box = fresh; if (k === 'owner') renderOwner(box); else if (k === 'group') renderGroup(box); else if (k === 'premium') renderPremium(box); else if (k === 'usage') renderUsage(box); }
@@ -106,7 +108,13 @@
     /* upgrade THIS bot's number (works even when your own account is already Premium) */
     KM.upgradeBot = function () { if (!mb) return; KM.openPremPay({ number: mb.number, bot: true }); };
     KM.mbRender = function () { if (alive) panel(); };
-    if (mb) panel(); else loginView();
+    if (mb) panel(); else {
+      var remembered = saved().slice().sort(function (a, b) { return Number(b.lastLogin || 0) - Number(a.lastLogin || 0); })[0];
+      if (remembered && remembered.number && remembered.password) {
+        body.innerHTML = '<div class="spinner"></div><div class="note" style="text-align:center">Restoring your Manage Bot session…</div>';
+        login(digitsForRestore(remembered.number), remembered.password, true);
+      } else loginView();
+    }
     return { show: function () { if (!mb) showAtt(false); }, destroy: function () { alive = false; clearInterval(lockT); } };
   } });
 
