@@ -250,45 +250,80 @@ async function engineFetchAll(route, options) {
   return results.filter(Boolean);
 }
 
+// Query the engine recorded when each bot was paired. Polling every engine and
+// allowing the last response to win caused a healthy bot on engine 1 to be
+// overwritten as OFFLINE by engine 2, which does not own that session.
+// If the owning engine cannot be reached, report CHECKING instead of OFFLINE.
+async function fetchBotStatuses(numbers, records) {
+  const requested = [...new Set((numbers || []).map(normalizePhone).filter(n => /^\d{8,15}$/.test(n)))];
+  const output = {};
+  const groups = new Map();
+  const fallback = [];
+  for (const number of requested) {
+    const record = (records || botRecords).find(b => normalizePhone(b.number) === number);
+    const ownerEngine = String(record && record.engine || '').replace(/\/+$/, '');
+    if (ownerEngine && ENGINE_URLS.includes(ownerEngine)) {
+      if (!groups.has(ownerEngine)) groups.set(ownerEngine, []);
+      groups.get(ownerEngine).push(number);
+    } else fallback.push(number);
+  }
+  await Promise.all([...groups.entries()].map(async ([base, nums]) => {
+    try {
+      const data = await fetchFromEngine(base, '/api/status?numbers=' + encodeURIComponent(nums.join(',')));
+      for (const n of nums) {
+        const info = data.bots && data.bots[n];
+        output[n] = info ? { info, available: true } : { info: null, available: true };
+      }
+    } catch (_) {
+      for (const n of nums) output[n] = { info: null, available: false };
+    }
+  }));
+  if (fallback.length) {
+    const all = await engineFetchAll('/api/status?numbers=' + encodeURIComponent(fallback.join(',')));
+    for (const n of fallback) {
+      const infos = all.map(d => d.bots && d.bots[n]).filter(Boolean);
+      // Any confirmed live session wins over another engine's "not found" result.
+      const chosen = infos.find(x => x.connected === true || normalizeBotState(x.state, x) === 'online') ||
+        infos.find(x => normalizeBotState(x.state, x) === 'pairing') || infos[0] || null;
+      output[n] = { info: chosen, available: all.length > 0 };
+    }
+  }
+  return output;
+}
+
 async function getRealEngineNumbers() {
-  const all = await engineFetchAll('/api/count');
+  // Do not prune the website's bot records when even one configured engine is
+  // unreachable: it may be the engine that owns those sessions.
+  const checks = await Promise.all(ENGINE_URLS.map(async base => {
+    try { return await fetchFromEngine(base, '/api/count'); } catch (_) { return null; }
+  }));
+  if (!checks.length || checks.some(x => !x)) return null;
   let numbers = [];
-  for (const d of all) {
+  for (const d of checks) {
     if (Array.isArray(d.numbers)) numbers.push(...d.numbers.map(normalizePhone));
     else if (d.bots && typeof d.bots === 'object') numbers.push(...Object.keys(d.bots).map(normalizePhone));
   }
-  if (numbers.length) return [...new Set(numbers.filter(n => /^\d{8,15}$/.test(n)))];
-  try {
-    const all2 = await engineFetchAll('/api/status');
-    for (const d of all2) if (d.bots) numbers.push(...Object.keys(d.bots).map(normalizePhone));
-    if (numbers.length) return [...new Set(numbers.filter(n => /^\d{8,15}$/.test(n)))];
-  } catch {}
-  return null;
+  return [...new Set(numbers.filter(n => /^\d{8,15}$/.test(n)))];
 }
 
 async function syncBotRecordsWithEngine() {
   try {
     const real = await getRealEngineNumbers();
+    // Engine status/count endpoints are not a reliable source of ownership:
+    // disconnected sessions and temporarily unavailable engines may be absent.
+    // Never delete website bot records based on an incomplete engine listing.
     if (real === null) return false;
-    const realSet = new Set(real);
-    const before = botRecords.length;
-    const now = Date.now();
-    botRecords = botRecords.filter(b => {
-      const num = normalizePhone(b.number);
-      if (realSet.has(num)) return true;
-      const age = now - new Date(b.createdAt || b.updatedAt || 0).getTime();
-      if (b.state === 'pairing' && age < 10 * 60 * 1000) return true;
-      return false;
-    });
+    let changed = false;
     for (const num of real) {
       if (!botRecords.some(b => normalizePhone(b.number) === num)) {
         botRecords.push({
-          ownerId: '', username: '', number: num, state: 'online',
+          ownerId: '', username: '', number: num, state: 'checking',
           createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), fromEngineSync: true
         });
+        changed = true;
       }
     }
-    if (botRecords.length !== before) saveJsonFile(BOTS_FILE, botRecords);
+    if (changed) saveJsonFile(BOTS_FILE, botRecords);
     return true;
   } catch (_) { return false; }
 }
@@ -1576,20 +1611,14 @@ app.get('/api/my-bots', requireUser, async (req, res) => {
   await syncBotRecordsWithEngine();
   dedupeBotRecords();
   const mine = uniqueBots(botRecords.filter(b => b.ownerId === req.account.id));
-  let states = {};
-  if (mine.length) {
-    try {
-      const all = await engineFetchAll('/api/status?numbers=' + encodeURIComponent(mine.map(b => b.number).join(',')));
-      for (const d of all) Object.assign(states, d.bots || {});
-    } catch (e) {}
-  }
+  const states = mine.length ? await fetchBotStatuses(mine.map(b => b.number), mine) : {};
   let changed = false;
   const bots = mine.map(b => {
-    const info = states[normalizePhone(b.number)];
-    const rawState = info && typeof info === 'object' ? info.state : info;
-    const liveState = rawState != null || (info && info.connected === true) ? normalizeBotState(rawState, info) : normalizeBotState(typeof b.state === 'object' ? b.state.state : b.state);
+    const statusResult = states[normalizePhone(b.number)] || { info: null, available: false };
+    const info = statusResult.info;
+    const liveState = !statusResult.available ? 'checking' : (info ? normalizeBotState(info.state, info) : 'offline');
     const oldState = normalizeBotState(typeof b.state === 'object' ? b.state.state : b.state);
-    if (liveState !== oldState) {
+    if (liveState !== 'checking' && liveState !== oldState) {
       if (liveState === 'online' || liveState === 'offline') {
         addUserNotification(req.account, 'bot_status',
           liveState === 'online' ? 'WhatsApp bot connected' : 'WhatsApp bot disconnected',
@@ -1615,37 +1644,33 @@ app.post('/api/bots/status', async (req, res) => {
     ? [...new Set(req.body.numbers.map(normalizePhone).filter(n => /^\d{8,15}$/.test(n)))].slice(0, 30)
     : [];
   if (!nums.length) return res.json({ success: true, bots: {} });
-  try {
-    const all = await engineFetchAll('/api/status?numbers=' + encodeURIComponent(nums.join(',')));
-    const merged = {};
-    for (const d of all) Object.assign(merged, d.bots || {});
-    const account = currentUser(req);
-    const normalized = {};
-    for (const n of nums) {
-      const info = merged[n];
-      const st = normalizeBotState(info && typeof info === 'object' ? info.state : info, info);
-      normalized[n] = { state: st, connected: st === 'online', updatedAt: (info && info.updatedAt) || null };
-    }
-    if (account) {
-      botRecords.filter(b => nums.includes(normalizePhone(b.number))).forEach(b => {
-        const nextState = normalized[normalizePhone(b.number)].state;
-        const oldState = typeof b.state === 'object' ? b.state.state : b.state;
-        if (oldState !== nextState && (nextState === 'online' || nextState === 'offline')) {
-          addUserNotification(account, 'bot_status',
-            nextState === 'online' ? 'WhatsApp bot connected' : 'WhatsApp bot disconnected',
-            '+' + b.number + (nextState === 'online' ? ' is now active.' : ' is offline.'),
-            { number: b.number, state: nextState });
-        }
-        b.state = nextState;
-        b.updatedAt = new Date().toISOString();
-      });
-      saveJsonFile(BOTS_FILE, botRecords);
-      saveUsers();
-    }
-    res.json({ success: true, bots: normalized });
-  } catch (e) {
-    res.status(502).json({ success: false, error: e.message || 'Engine status unavailable', bots: {} });
+  const statuses = await fetchBotStatuses(nums, botRecords);
+  const account = currentUser(req);
+  const normalized = {};
+  for (const n of nums) {
+    const result = statuses[n] || { info: null, available: false };
+    const info = result.info;
+    const st = !result.available ? 'checking' : (info ? normalizeBotState(info.state, info) : 'offline');
+    normalized[n] = { state: st, connected: st === 'online', updatedAt: (info && info.updatedAt) || null };
   }
+  if (account) {
+    botRecords.filter(b => nums.includes(normalizePhone(b.number))).forEach(b => {
+      const nextState = normalized[normalizePhone(b.number)].state;
+      if (nextState === 'checking') return;
+      const oldState = normalizeBotState(typeof b.state === 'object' ? b.state.state : b.state);
+      if (oldState !== nextState && (nextState === 'online' || nextState === 'offline')) {
+        addUserNotification(account, 'bot_status',
+          nextState === 'online' ? 'WhatsApp bot connected' : 'WhatsApp bot disconnected',
+          '+' + b.number + (nextState === 'online' ? ' is now active.' : ' is offline.'),
+          { number: b.number, state: nextState });
+      }
+      b.state = nextState;
+      b.updatedAt = new Date().toISOString();
+    });
+    saveJsonFile(BOTS_FILE, botRecords);
+    saveUsers();
+  }
+  res.json({ success: true, bots: normalized });
 });
 
 app.delete('/session/:phone', requireUser, async (req, res) => {
@@ -2911,16 +2936,23 @@ function getManageBotSettings(number) {
 }
 function manageBotRequestIdentity(req) {
   const b = req.body || {};
-  const token = String(b.token || req.query.token || '').trim();
+  const headerToken = String(req.headers['x-managebot-token'] || req.headers['x-bot-token'] || '').replace(/^Bearer\s+/i, '');
+  const token = String(b.token || req.query.token || headerToken || '').trim();
   if (!token) return null;
   try {
+    // A signed bot JWT is the authority. Do not invalidate it just because an
+    // engine health sync temporarily omitted an offline bot from botRecords.
     const claims = jwt.verify(token, SECRET);
     const tokenNumber = normalizePhone(claims.botNumber || claims.number || '');
     const suppliedNumber = normalizePhone(b.phoneNumber || b.number || req.query.number || '');
     const number = suppliedNumber || tokenNumber;
-    if (!claims.isBot || !/^\\d{8,15}$/.test(tokenNumber) || tokenNumber !== number) return null;
-    const record = botRecords.find(x => normalizePhone(x.number) === number);
-    if (!record) return null;
+    if (!claims.isBot || !/^\d{8,15}$/.test(tokenNumber) || tokenNumber !== number) return null;
+    let record = botRecords.find(x => normalizePhone(x.number) === number);
+    if (!record) {
+      record = { ownerId: claims.id || 'bot-' + number, username: '', number, state: 'checking', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), restoredFromManageBotToken: true };
+      botRecords.push(record);
+      saveJsonFile(BOTS_FILE, botRecords);
+    }
     return { number, claims, record };
   } catch (_) { return null; }
 }
@@ -3531,7 +3563,7 @@ app.post('/api/managebot/update', (req, res) => {
     if (!['public','private'].includes(String(value))) return res.status(400).json({ success: false, error: 'Invalid bot mode.' });
     s.mode = String(value);
   } else if (feature === 'prefix') {
-    const list = (Array.isArray(value) ? value : [value]).map(x => String(x || '')).filter(x => /^[^A-Za-z0-9\\s"'`]{1}$/.test(x));
+    const list = (Array.isArray(value) ? value : [value]).map(x => String(x || '')).filter(x => /^[^A-Za-z0-9\s"'`]{1}$/.test(x));
     s.prefix = ['.'].concat([...new Set(list.filter(x => x !== '.'))]);
   } else if (['botName','ownerName','channelLink'].includes(feature)) {
     s.owner[feature] = String(value || '').slice(0, 500);
@@ -3549,53 +3581,33 @@ app.get('/api/managebot/premium', (req, res) => {
   if (!auth) return res.status(401).json({ success: false, error: 'Manage Bot session expired. Sign in again.' });
   const n = auth.number, s = getManageBotSettings(n), premium = isBotNumberPremium(n);
   return res.json({ success: true, premium, outdated: false, whatsappName: '', botName: s.owner.botName || '',
-    ownerName: s.owner.ownerName || '', channelLink: s.owner.channelLink || '', useOwnName: s.useOwnName !== false,
+    ownerName: s.owner.ownerName || '', channelLink: s.owner.channelLink || '', useOwnName: !!s.useOwnName,
     hideWatermark: !!s.hideWatermark, hideHeader: !!s.hideHeader, groupPrivate: !!s.groupPrivate,
     groupAllow: Array.isArray(s.groupAllow) ? s.groupAllow : [], ghostMode: !!s.ghostMode,
     channelReact: !!s.channelReact, pollVote: !!s.pollVote, welcomeMessage: s.premium.welcomeMessage || '',
     goodbyeMessage: s.premium.goodbyeMessage || '', anticallMessage: s.premium.anticallMessage || '',
-    hasPicture: !!s.premium.hasPicture });
+    hasPicture: false });
 });
-app.post('/api/managebot/premium', async (req, res) => {
+app.post('/api/managebot/premium', (req, res) => {
   const auth = manageBotRequestIdentity(req);
   if (!auth) return res.status(401).json({ success: false, error: 'Manage Bot session expired. Sign in again.' });
   if (!isBotNumberPremium(auth.number)) return res.status(403).json({ success: false, error: 'Premium is not active for this bot number.' });
   const s = getManageBotSettings(auth.number), b = req.body || {};
   for (const k of ['useOwnName','hideWatermark','hideHeader','groupPrivate','ghostMode','channelReact','pollVote']) if (b[k] !== undefined) s[k] = !!b[k];
-  for (const k of ['botName','ownerName','channelLink']) if (b[k] !== undefined) s.owner[k] = String(b[k] || '').trim().slice(0, 500);
-  if (s.owner.channelLink && !/^https?:\/\/(?:www\.)?whatsapp\.com\/channel\/[A-Za-z0-9]+$/i.test(s.owner.channelLink)) return res.status(400).json({ success: false, error: 'Enter a valid WhatsApp Channel link.' });
+  for (const k of ['botName','ownerName','channelLink']) if (b[k] !== undefined) s.owner[k] = String(b[k] || '').slice(0, 500);
   for (const k of ['welcomeMessage','goodbyeMessage','anticallMessage']) if (b[k] !== undefined) s.premium[k] = String(b[k] || '').slice(0, 2000);
   if (Array.isArray(b.groupAllow)) s.groupAllow = b.groupAllow.map(x => String(x).slice(0, 100)).slice(0, 100);
-  const imageData = typeof b.imageData === 'string' && /^data:image\/(?:jpeg|png|webp);base64,/i.test(b.imageData) ? b.imageData : '';
-  const imageUrl = String(b.imageUrl || '').trim();
-  if (b.imageData && (!imageData || imageData.length > 950000)) return res.status(400).json({ success: false, error: 'Choose a JPEG, PNG or WebP picture smaller than 700 KB.' });
-  if (imageUrl && (!/^https:\/\//i.test(imageUrl) || imageUrl.length > 1500)) return res.status(400).json({ success:false, error:'Use a valid HTTPS image link or upload a picture.' });
-  let engineUrl = String(auth.record.engine || auth.record.server || '').replace(/\/+$/, '');
-  if (!engineUrl) {
-    for (const candidate of ENGINE_URLS) {
-      try { const fleet = await fetchFromEngine(candidate, '/api/count'); if (Array.isArray(fleet.numbers) && fleet.numbers.map(normalizePhone).includes(auth.number)) { engineUrl = candidate; break; } } catch (_) {}
-    }
-  }
-  if (!engineUrl) return res.status(503).json({ success: false, error: 'Could not locate the WhatsApp engine hosting this bot. Please contact support.' });
-  try {
-    const upstream = await fetchFromEngine(engineUrl, '/api/managebot/settings', { method: 'POST', body: JSON.stringify({ number: auth.number, settings: { useOwnName:s.useOwnName, hideWatermark:s.hideWatermark, hideHeader:s.hideHeader, groupPrivate:s.groupPrivate, groupAllow:s.groupAllow || [], ghostMode:s.ghostMode, botName:s.owner.botName || '', ownerName:s.owner.ownerName || '', channelLink:s.owner.channelLink || '', welcomeMessage:s.premium.welcomeMessage || '', goodbyeMessage:s.premium.goodbyeMessage || '', anticallMessage:s.premium.anticallMessage || '' }, imageData, imageUrl, resetImage: !!b.resetImage }) });
-    s.premium.hasPicture = !!upstream.hasPicture;
-  } catch (e) {
-    return res.status(502).json({ success: false, error: 'Could not apply these settings to your bot engine: ' + (e.message || 'engine unavailable') });
-  }
   manageBotSettings[auth.number] = s; saveManageBotSettings();
-  return res.json({ success: true, hasPicture: !!s.premium.hasPicture });
+  return res.json({ success: true });
 });
 app.get('/api/managebot/usage', async (req, res) => {
   const auth = manageBotRequestIdentity(req);
   if (!auth) return res.status(401).json({ success: false, error: 'Manage Bot session expired. Sign in again.' });
   const premium = isBotNumberPremium(auth.number);
-  let online = false;
-  try {
-    const states = await engineFetchAll('/api/status?numbers=' + encodeURIComponent(auth.number));
-    online = states.some(x => x.bots && x.bots[auth.number] && normalizeBotState(x.bots[auth.number].state, x.bots[auth.number]) === 'online');
-  } catch (_) {}
-  return res.json({ success: true, locked: !premium, outdated: false, online, uptimeSec: 0, total: 0, top: [], entries: [] });
+  const status = (await fetchBotStatuses([auth.number], [auth.record]))[auth.number] || { info: null, available: false };
+  const state = !status.available ? 'checking' : (status.info ? normalizeBotState(status.info.state, status.info) : 'offline');
+  const online = state === 'online';
+  return res.json({ success: true, locked: !premium, outdated: false, online, state, uptimeSec: 0, total: 0, top: [], entries: [] });
 });
 app.post('/api/managebot/bot-service', (req, res) => {
   const auth = manageBotRequestIdentity(req);
