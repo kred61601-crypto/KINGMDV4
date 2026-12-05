@@ -1,7 +1,9 @@
 /* Bot Settings (Manage Bot): sign in to a bot with its number + password, then switches, prefixes, group defaults, Premium settings and usage */
 (function () {
   var KM = window.KM, $ = KM.$, $$ = KM.$$, ic = KM.ic, esc = KM.esc;
-  var mb = null;   // the bot that is signed in: { token, server, number, settings, password }
+  var mb = KM.ls.json('eh_mbsession', null);   // restore the last signed-in bot across page reloads
+  if (!mb || !mb.token || !mb.number || !mb.password) mb = null;
+  function persistMb() { if (mb) KM.ls.set('eh_mbsession', JSON.stringify(mb)); else KM.ls.del('eh_mbsession'); }
   KM.mb = function () { return mb; };
 
   /* wrong-password counter + lock (kept per phone, and by the server) */
@@ -9,13 +11,40 @@
   var att = function () { return KM.ls.json('eh_mbatt', {}) || {}; };
   var setAtt = function (v) { if (v) KM.ls.set('eh_mbatt', JSON.stringify(v)); else KM.ls.del('eh_mbatt'); };
   var saved = function () { return KM.ls.json('eh_bots', []); };
-  var digitsForRestore = function (v) { return String(v || '').replace(/\D/g, ''); };
   var saveSaved = function (a) { KM.ls.set('eh_bots', JSON.stringify(a)); };
   function api(path, o) { o = o || {}; o.headers = Object.assign({ 'x-device': dev() }, o.headers || {}); o.auth = false; return KM.api(path, o); }
 
+  // Every Manage Bot request carries the same bot-scoped token. If the token
+  // has genuinely expired, silently exchange the saved bot password for a new
+  // 30-day token and retry once instead of showing a sign-in prompt in Premium
+  // Settings, Usage, or when changing a feature.
+  function manageApi(path, options, retried) {
+    if (!mb) return Promise.resolve({ ok: false, d: { success: false, error: 'Sign in to your bot first.' } });
+    var o = Object.assign({}, options || {}), method = String(o.method || 'GET').toUpperCase();
+    o.auth = false;
+    if (method === 'GET') {
+      var sep = path.indexOf('?') >= 0 ? '&' : '?';
+      path += sep + 'token=' + encodeURIComponent(mb.token) + '&number=' + encodeURIComponent(mb.number) + '&server=' + encodeURIComponent(mb.server || '');
+    } else {
+      o.body = Object.assign({}, o.body || {}, { token: mb.token, phoneNumber: mb.number, server: mb.server || '' });
+    }
+    return KM.api(path, o).then(function (r) {
+      var d = r && r.d || {}, expired = (r && r.status === 401) || /session expired|invalid.*token|unauthorized/i.test(String(d.error || ''));
+      if (!expired || retried || !mb || !mb.password) return r;
+      var current = mb;
+      return api('/api/managebot/login', { method: 'POST', body: { phoneNumber: current.number, password: current.password } }).then(function (lr) {
+        var ld = lr && lr.d || {};
+        if (!ld.success || !ld.token) { mb = null; persistMb(); return r; }
+        mb = Object.assign({}, current, { token: ld.token, server: ld.server || current.server, settings: ld.settings || current.settings || {} });
+        persistMb();
+        return manageApi(path.split('?')[0], options, true);
+      });
+    });
+  }
+
   function set(feature, value, silent) {
     if (!mb) return Promise.reject();
-    return KM.api('/api/managebot/update', { method: 'POST', auth: false, body: { server: mb.server, token: mb.token, feature: feature, value: value, phoneNumber: mb.number } }).then(function (r) {
+    return manageApi('/api/managebot/update', { method: 'POST', body: { feature: feature, value: value } }).then(function (r) {
       if (!r.d.success) { var er = new Error(r.d.error || 'Update failed'); if (silent !== 'quiet') KM.toast(er.message, 'er'); throw er; }   /* 'quiet': the caller (a switch) shows the one message */
       mb.settings = r.d.settings; if (!silent) KM.toast('Updated ✓', 'ok'); return r.d;
     });
@@ -57,21 +86,20 @@
       if (a.left != null && a.left < 5) { box.hidden = false; box.innerHTML = (wrong ? '<b class="err">Wrong password.</b><br>' : '') + 'You have <b>' + a.left + '</b> ' + (a.left === 1 ? 'attempt' : 'attempts') + ' left.' + (wrong ? ' Go to your bot on WhatsApp and type <b>.password</b> to get your password.' : ''); }
       else { box.hidden = true; box.innerHTML = ''; }
     }
-    function login(number, pass, silent) {
+    function login(number, pass) {
       if ((att().until || 0) > Date.now()) { showAtt(); return; }
       if (!number || !pass) return KM.toast('Enter both number and password', 'er');
-      var btn = $('[data-signin]', body); if (btn) btn.classList.add('busy'); if (!silent) KM.toast('Signing in…');
+      var btn = $('[data-signin]', body), keep = !!btn; if (btn) btn.classList.add('busy'); KM.toast('Signing in…');
       api('/api/managebot/login', { method: 'POST', body: { phoneNumber: number, password: pass } }).then(function (r) {
         if (btn) btn.classList.remove('busy'); var d = r.d || {};
         if (!d.success) {
           if (d.locked) { setAtt({ left: 0, until: d.lockedUntil }); showAtt(); return; }
           if (typeof d.attemptsLeft === 'number') { setAtt({ left: d.attemptsLeft }); showAtt(true); return; }
-          if (silent) { loginView(); return; }
           return KM.toast(d.error || 'Sign in failed', 'er');
         }
-        setAtt(null); mb = { token: d.token, server: d.server, number: number, settings: d.settings || {}, password: pass };
+        setAtt(null); mb = { token: d.token, server: d.server, number: number, settings: d.settings || {}, password: pass }; persistMb();
         var l = saved(), i = -1; l.forEach(function (b, k) { if (b.number === number) i = k; }); var en = { number: number, password: pass, lastLogin: Date.now() }; if (i >= 0) l[i] = en; else l.push(en); saveSaved(l);
-        KM.buzz(15); if (!silent) KM.toast('Bot unlocked ✓', 'ok'); panel();
+        KM.buzz(15); KM.toast('Bot unlocked ✓', 'ok'); panel();
       });
     }
 
@@ -97,7 +125,7 @@
       $$('[data-cmd]', body).forEach(function (c) { c.onclick = function () { KM.copy(c.dataset.cmd, c.dataset.cmd + ' copied'); }; });
       $$('[data-ah]', body).forEach(function (h) { h.onclick = function () { toggle(h.dataset.ah); }; });
       Object.keys(open).forEach(function (k) { if (open[k]) fill(k); });
-      $('[data-out]', body).onclick = function () { var m = mb; mb = null; open = {}; saveSaved(saved().filter(function (x) { return x.number !== m.number; })); KM.api('/api/managebot/logout', { method: 'POST', auth: false, body: { server: m.server, token: m.token } }); loginView(); };
+      $('[data-out]', body).onclick = function () { var m = mb; mb = null; persistMb(); open = {}; KM.api('/api/managebot/logout', { method: 'POST', auth: false, body: { server: m.server, token: m.token } }); loginView(); };
       KM.mountAds(scr);
     }
     function fill(k) { var box = $('[data-ab="' + k + '"]', body); if (!box || !mb) return; var fresh = box.cloneNode(false); box.parentNode.replaceChild(fresh, box); box = fresh; if (k === 'owner') renderOwner(box); else if (k === 'group') renderGroup(box); else if (k === 'premium') renderPremium(box); else if (k === 'usage') renderUsage(box); }
@@ -108,13 +136,7 @@
     /* upgrade THIS bot's number (works even when your own account is already Premium) */
     KM.upgradeBot = function () { if (!mb) return; KM.openPremPay({ number: mb.number, bot: true }); };
     KM.mbRender = function () { if (alive) panel(); };
-    if (mb) panel(); else {
-      var remembered = saved().slice().sort(function (a, b) { return Number(b.lastLogin || 0) - Number(a.lastLogin || 0); })[0];
-      if (remembered && remembered.number && remembered.password) {
-        body.innerHTML = '<div class="spinner"></div><div class="note" style="text-align:center">Restoring your Manage Bot session…</div>';
-        login(digitsForRestore(remembered.number), remembered.password, true);
-      } else loginView();
-    }
+    if (mb) panel(); else loginView();
     return { show: function () { if (!mb) showAtt(false); }, destroy: function () { alive = false; clearInterval(lockT); } };
   } });
 
@@ -165,7 +187,7 @@
     var d = null, img = null; b.innerHTML = '<div class="spinner"></div>';
     var q = function () { return '?server=' + encodeURIComponent(mb.server) + '&token=' + encodeURIComponent(mb.token) + '&number=' + encodeURIComponent(mb.number || ''); };
     var ga = [];
-    function load() { img = null; KM.api('/api/managebot/premium' + q(), { auth: false }).then(function (r) { if (!r.d.success) { b.innerHTML = '<div class="empty"><b>' + esc(r.d.error || 'Failed') + '</b></div>'; return; } d = r.d; ga = (d.groupAllow || []).slice(); paint(); }); }
+    function load() { img = null; manageApi('/api/managebot/premium', { auth: false }).then(function (r) { if (!r.d.success) { b.innerHTML = '<div class="empty"><b>' + esc(r.d.error || 'Failed') + '</b></div>'; return; } d = r.d; ga = (d.groupAllow || []).slice(); paint(); }); }
     function paint() {
       var prem = !!d.premium, can = prem && !d.outdated, msgs = d.outdated || d.anticallMessage !== undefined, bye = d.outdated || d.goodbyeMessage !== undefined, dis = can ? '' : ' disabled', own = d.whatsappName ? d.whatsappName + ' Bot' : 'Your WhatsApp name + Bot';
       var sw = function (id, label, help, on, extra) { return '<div class="row"><div class="rt"><b>' + label + '</b><small>' + help + '</small></div><label class="sw"><input type="checkbox" id="' + id + '"' + (on ? ' checked' : '') + (extra || dis) + '><i></i></label></div>'; };
@@ -217,7 +239,7 @@
       var on = el.checked, name = kind === 'react' ? 'Channel React' : 'Poll Vote', cmd = kind === 'react' ? '.chreact' : '.pollvote';
       if (!d.premium) { el.checked = !on; return KM.upgradeBot(); }
       if (!KM.token) { el.checked = !on; KM.toast('Sign in to your account first — your bot uses that account'); return KM.login('Your bot uses your KING MD account for ' + name + '.'); }
-      var go = function () { el.disabled = true; KM.api('/api/managebot/bot-service', { method: 'POST', body: { server: mb.server, token: mb.token, number: mb.number, kind: kind, on: on } }).then(function (r) { el.disabled = false; var x = r.d; if (!x.success) { el.checked = !on; return KM.toast(x.error || 'Failed', 'er'); } d.channelReact = !!x.react; d.pollVote = !!x.vote; KM.toast(on ? name + ' is on — use ' + cmd + ' in your bot' : name + ' is off', 'ok'); }); };
+      var go = function () { el.disabled = true; manageApi('/api/managebot/bot-service', { method: 'POST', body: { kind: kind, on: on } }).then(function (r) { el.disabled = false; var x = r.d; if (!x.success) { el.checked = !on; return KM.toast(x.error || 'Failed', 'er'); } d.channelReact = !!x.react; d.pollVote = !!x.vote; KM.toast(on ? name + ' is on — use ' + cmd + ' in your bot' : name + ' is off', 'ok'); }); };
       if (on) KM.confirm({ title: 'Turn on ' + name + '?', text: 'You can then use ' + cmd + ' in your bot (only you, the owner). Each use counts like in the app: your Premium free ' + (kind === 'react' ? 'reacts' : 'votes') + ' first, then 1 KM coin.', ok: 'Turn on' }).then(function (y) { if (y) go(); else el.checked = false; }); else go();
     }
     function save(reset) {
@@ -228,7 +250,7 @@
         if (d.anticallMessage !== undefined) { body.anticallMessage = v('pCall'); body.welcomeMessage = v('pWel'); } if (d.goodbyeMessage !== undefined) body.goodbyeMessage = v('pBye');
         if (img) body.imageData = img; else if (v('pImg')) body.imageUrl = v('pImg');
       }
-      btn.classList.add('busy'); KM.api('/api/managebot/premium', { method: 'POST', auth: false, body: body }).then(function (r) { btn.classList.remove('busy'); if (r.d.success) { KM.toast('Premium settings saved ✓', 'ok'); load(); } else KM.toast(r.d.error || 'Failed', 'er'); });
+      btn.classList.add('busy'); manageApi('/api/managebot/premium', { method: 'POST', auth: false, body: body }).then(function (r) { btn.classList.remove('busy'); if (r.d.success) { KM.toast('Premium settings saved ✓', 'ok'); load(); } else KM.toast(r.d.error || 'Failed', 'er'); });
     }
     load(); return {};
   }
@@ -238,14 +260,14 @@
   function renderUsage(b) {
     function load() {
       b.innerHTML = '<div class="spinner"></div>';
-      KM.api('/api/managebot/usage?server=' + encodeURIComponent(mb.server) + '&token=' + encodeURIComponent(mb.token) + '&number=' + encodeURIComponent(mb.number || ''), { auth: false }).then(function (r) {
+      manageApi('/api/managebot/usage', { auth: false }).then(function (r) {
         var d = r.d; if (!d.success) { b.innerHTML = '<div class="empty"><b>' + esc(d.error || 'Failed') + '</b></div>'; return; }
         if (d.locked) { b.innerHTML = '<div class="card" style="text-align:center;border-color:rgba(245,180,23,.4)"><div class="pm-crown">' + ic('lock') + '</div><div class="h1" style="font-size:22px;margin-top:12px">Premium only</div><div class="sub" style="margin:8px 0 16px">See every command used on your bot in the last hour, live — who ran it, where, and when.</div><button class="btn gold block tap" data-bup>' + ic('crown') + ' Upgrade +' + esc(mb.number) + '</button></div>'; var ub = $('[data-bup]', b); if (ub) ub.onclick = KM.upgradeBot; return; }
         if (d.outdated) { b.innerHTML = '<div class="empty"><b>Coming soon</b><p>Usage will show here once your bot\'s server has been updated. Check back soon.</p></div>'; return; }
         var up = function (s) { if (!s) return '—'; var dd = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return dd ? dd + 'd ' + h + 'h' : h ? h + 'h ' + m + 'm' : m + 'm'; };
         var ago = function (t) { var s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 60 ? s + 's ago' : Math.round(s / 60) + ' min ago'; };
         var tile = function (k, v) { return '<div class="ptile"><div class="t">' + k + '</div><div class="n" style="margin:0">' + v + '</div></div>'; };
-        b.innerHTML = '<div class="ptiles" style="margin-top:0">' + tile(ic('bolt') + 'Commands, last hour', KM.fmt(d.total || 0)) + tile(ic('clock') + 'Online for', d.online ? up(d.uptimeSec) : 'Offline') + '</div>' +
+        b.innerHTML = '<div class="ptiles" style="margin-top:0">' + tile(ic('bolt') + 'Commands, last hour', KM.fmt(d.total || 0)) + tile(ic('clock') + 'Online for', d.online ? up(d.uptimeSec) : (d.state === 'checking' ? 'Checking…' : 'Offline')) + '</div>' +
           ((d.top || []).length ? '<div class="chips" style="margin-top:12px">' + d.top.map(function (x) { return '<span class="chip">' + esc(x[0]) + ' · ' + x[1] + '</span>'; }).join('') + '</div>' : '') +
           '<div class="sec"><h3>Console — last hour</h3><a data-rf>Refresh</a></div><div class="card" style="padding:6px 14px;font-family:ui-monospace,Menlo,monospace;font-size:12.5px">' + ((d.entries || []).length ? d.entries.map(function (e) { return '<div style="display:flex;gap:8px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--line)"><span style="color:var(--t2)">' + new Date(e.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + '</span><span style="color:var(--wa);font-weight:700">' + esc(e.cmd) + '</span><span style="color:var(--t2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (e.chat === 'group' ? 'group' : 'private') + ' · ' + (e.by === 'you' ? 'you' : '+' + esc(e.by)) + '</span><span style="margin-left:auto;color:var(--t2);font-size:11px">' + ago(e.t) + '</span></div>'; }).join('') : '<div class="sub" style="padding:14px 0">No commands in the last hour.</div>') + '</div><div class="note">Only the last hour is kept — older commands are deleted automatically.</div>';
         var rf = $('[data-rf]', b); if (rf) rf.onclick = load;
